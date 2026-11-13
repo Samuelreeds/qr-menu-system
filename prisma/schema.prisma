@@ -55,6 +55,7 @@ model User {
   shopUsers ShopUser[]
   orders    Order[]
   posShifts PosShift[] // <--- ADDED SHIFT RELATION
+  desktopDevices DesktopDevice[]
 }
 
 // --- NEW SAAS MODELS ---
@@ -104,6 +105,7 @@ model Shop {
   // INVENTORY RELATIONS
   ingredients Ingredient[]
   stockLogs   StockLog[]
+  desktopDevices DesktopDevice[]
 }
 
 model ShopUser {
@@ -474,4 +476,25 @@ model PrintJob {
   shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Cascade)
 
   @@index([shopId, status])
+}
+
+// --- DESKTOP POS CLOUD SYNC ---
+// One row per connected desktop POS. The device holds a random bearer token;
+// only its SHA-256 hash is stored here. The token is bound to ONE shop and to
+// the OWNER/ADMIN who connected it; it stops working when revoked, when that
+// user is no longer an OWNER/ADMIN of the shop, or when the shop is locked/deleted.
+model DesktopDevice {
+  id         String    @id @default(cuid())
+  shopId     String
+  shop       Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String?
+  tokenHash  String    @unique
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime?
+  revokedAt  DateTime?
+
+  @@index([shopId])
+  @@index([userId])
 }
