@@ -1,5 +1,7 @@
 import { checkShopAccess } from '@/lib/shop-guard';
 import { prisma } from '@/lib/prisma'; 
+// Admin pages read the database for the current shop on every request; never prerender them at build time.
+export const dynamic = "force-dynamic";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   // Get the current shop ID
