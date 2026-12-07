@@ -5,6 +5,7 @@ import React, { useState, useMemo } from 'react';
 import { ClipboardList, Download, Loader2, FileSpreadsheet, X, Search, Trash2 } from 'lucide-react';
 import OrderHistoryCard from "@/features/pos/OrderHistoryCard";
 import { deleteOrder } from '@/lib/actions';
+import TelegramReportControls from '@/features/admin/components/TelegramReportControls';
 
 interface OrdersTabProps {
   shopId: string;
@@ -356,6 +357,7 @@ export default function OrdersTab({
               {isExporting ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
               {isExporting ? "Generating Excel..." : "Download Data"}
             </button>
+            <TelegramReportControls reportType={reportType} startDate={exportStartDate} endDate={exportEndDate} />
           </div>
         </div>
       )}

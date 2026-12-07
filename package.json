@@ -10,7 +10,8 @@
     "dev": "next dev",
     "build": "npx prisma generate && next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:telegram": "node --import tsx --test tests/telegram/reports.test.mts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

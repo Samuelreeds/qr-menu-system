@@ -56,6 +56,8 @@ model User {
   orders    Order[]
   posShifts PosShift[] // <--- ADDED SHIFT RELATION
   desktopDevices DesktopDevice[]
+  telegramAccount   TelegramAccount?
+  telegramLinkCodes TelegramLinkCode[]
 }
 
 // --- NEW SAAS MODELS ---
@@ -106,6 +108,7 @@ model Shop {
   ingredients Ingredient[]
   stockLogs   StockLog[]
   desktopDevices DesktopDevice[]
+  telegramReportDeliveries TelegramReportDelivery[]
 }
 
 model ShopUser {
@@ -497,4 +500,50 @@ model DesktopDevice {
 
   @@index([shopId])
   @@index([userId])
+}
+
+// --- TELEGRAM BUSINESS REPORTS ---
+// An OWNER/ADMIN's personal Telegram chat with the bot. Linked once with a
+// one-time code (TelegramLinkCode) from the admin page; reports go only here.
+model TelegramAccount {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chatId         String   @unique
+  username       String?
+  firstName      String?
+  reportsEnabled Boolean  @default(true)
+  linkedAt       DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+// One-time link code. Only its SHA-256 hash is stored; it expires after 15 minutes.
+model TelegramLinkCode {
+  id        String    @id @default(cuid())
+  codeHash  String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// One row per scheduled report per person, so a repeated cron run never sends twice.
+model TelegramReportDelivery {
+  id        String   @id @default(cuid())
+  shopId    String
+  shop      Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  userId    String
+  kind      String // "DAILY" | "MONTHLY"
+  periodKey String // "2026-12-07" | "2026-12"
+  chatId    String
+  status    String // "SENDING" | "SENT" | "FAILED"
+  error     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([shopId, userId, kind, periodKey])
+  @@index([shopId])
 }

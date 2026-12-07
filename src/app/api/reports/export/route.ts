@@ -1,6 +1,18 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma"; // Adjust path to your prisma client
 import { generateExcelReport } from "@/lib/excel";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+
+// Only a signed-in member of the shop (or the platform super-admin) may export its orders.
+async function canExport(shopId: string) {
+  const session: any = await getServerSession(authOptions);
+  const email = session?.user?.email;
+  if (!email) return false;
+  const user = await prisma.user.findUnique({ where: { email }, select: { isSuperAdmin: true, role: true, shopUsers: { where: { shopId }, select: { id: true } } } });
+  if (!user) return false;
+  return user.isSuperAdmin || user.role === "SUPERADMIN" || user.shopUsers.length > 0;
+}
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -9,6 +21,10 @@ export async function GET(request: Request) {
 
   if (!shopId) {
     return new NextResponse("shopId is required", { status: 400 });
+  }
+
+  if (!(await canExport(shopId))) {
+    return new NextResponse("Unauthorized", { status: 401 });
   }
 
   let start = new Date();
