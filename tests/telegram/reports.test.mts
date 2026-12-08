@@ -217,10 +217,10 @@ test('report numbers: boundaries, income, cancellations, items, stock, cups, was
   const LINE = '━━━━━━━━━━━━━━━━━━';
   assert.equal(text, [
     LINE, '📊 <b>DAILY REPORT (Mon 7 Dec 2026)</b>', '<b>Numbers Cafe</b>', LINE, '',
-    '<b>Orders:</b> 4', '<b>Product Sales:</b> $18.50', LINE,
-    '<b>Delivery Income:</b> $0.00', '<b>Other Income:</b> $0.00', LINE,
-    '<b>TOTAL INCOME:</b> $18.50', '<b>TOTAL EXPENSES:</b> $0.00', LINE,
-    '<b>NET PROFIT:</b> $18.50', LINE,
+    '<b>Orders:</b> 4', '<b>Product Sales:</b> $18.50', '<b>Delivery Sales:</b> $0.00', LINE,
+    '<b>Total Cash:</b> $12.50', '<b>Total KHQR:</b> $6.00', LINE,
+    '<b>Discounts:</b> -$1.00', '<b>Cancelled:</b> 1 ($3.00)', '<b>Unpaid:</b> 1 ($2.50)', LINE,
+    '<b>TOTAL SALES:</b> $18.50', LINE,
   ].join('\n'));
   assert.equal(reportFileName(r), 'Business_Report_2026-12-07.xlsx');
 
@@ -228,8 +228,8 @@ test('report numbers: boundaries, income, cancellations, items, stock, cups, was
   const book = readBook(buildReportWorkbook(r));
   assert.deepEqual(Object.keys(book), ['Summary', 'Items', 'Payments', 'Stock', 'Orders']);
   const val = (label: string) => book.Summary.find((x) => x[0] === label)?.[1];
-  for (const [label, v] of [['Orders', 4], ['Product Sales', 18.5], ['Delivery Income', 0], ['TOTAL INCOME', 18.5], ['TOTAL EXPENSES', 0], ['NET PROFIT', 18.5],
-    ['Discounts', -1], ['Cancelled orders', 1], ['Unpaid / open orders', 1], ['Shifts short', 1], ['Cash difference (counted - expected)', -1.5], ['Orders paid in riel', 1]] as const) {
+  for (const [label, v] of [['Orders', 4], ['Product Sales', 18.5], ['Delivery Sales', 0], ['Total Cash', 12.5], ['Total KHQR', 6], ['TOTAL SALES', 18.5],
+    ['Discounts', -1], ['Cancelled orders', 1], ['Cancelled amount', 3], ['Unpaid orders', 1], ['Unpaid amount', 2.5], ['Shifts short', 1], ['Cash difference (counted - expected)', -1.5], ['Orders paid in riel', 1]] as const) {
     assert.equal(val(label), v, `Summary ${label}`);
   }
   assert.deepEqual(book.Items.slice(1), [['Iced Latte', 4, 10], ['Mocha', 2, 6], ['Croissant', 2, 3.5]]);
@@ -248,19 +248,19 @@ test('report numbers: boundaries, income, cancellations, items, stock, cups, was
   assert.deepEqual(m.days.map((d) => [d.key, d.orders, d.net]), [['2026-12-06', 1, 10], ['2026-12-07', 4, 18.5], ['2026-12-08', 1, 22.5]], 'the 22:59 and 23:00 orders land on different days');
   assert.equal(m.busiestHour, null);
   const mt = formatCaption(m);
-  assert.ok(mt.includes('📊 <b>MONTHLY REPORT (December 2026)</b>') && mt.includes('<b>Orders:</b> 6') && mt.includes('<b>NET PROFIT:</b> $51.00'), mt);
+  assert.ok(mt.includes('📊 <b>MONTHLY REPORT (December 2026)</b>') && mt.includes('<b>Orders:</b> 6') && mt.includes('<b>TOTAL SALES:</b> $51.00'), mt);
   assert.equal(reportFileName(m), 'Business_Report_2026-12.xlsx');
   assert.deepEqual(readBook(buildReportWorkbook(m))['By day'].slice(1), [['2026-12-06', 1, 10], ['2026-12-07', 4, 18.5], ['2026-12-08', 1, 22.5]]);
 });
 
-test('delivery orders count as Delivery Income; a day in progress says "so far"', async () => {
+test('delivery orders count as Delivery Sales; a day in progress says "so far"', async () => {
   const { shop, product } = await makeShop('Delivery Cafe');
   await order(shop.id, product.id, L(2026, 12, 7, 9, 0)); // takeaway $2.50
   await order(shop.id, product.id, L(2026, 12, 7, 10, 0), { orderType: 'TABLE', items: [{ name: 'Mocha', price: 3, quantity: 1 }] });
   await order(shop.id, product.id, L(2026, 12, 7, 11, 0), { orderType: 'DELIVERY', items: [{ name: 'Mocha', price: 3, quantity: 2 }] });
   const r = await buildShopReport(db, shop.id, P.dailyPeriod({ y: 2026, m: 12, d: 7 }, L(2026, 12, 7, 12, 0)), L(2026, 12, 7, 12, 0));
   const text = formatCaption(r);
-  for (const want of ['<b>Delivery Cafe</b> · <i>so far</i>', '<b>Orders:</b> 3', '<b>Product Sales:</b> $5.50', '<b>Delivery Income:</b> $6.00', '<b>TOTAL INCOME:</b> $11.50', '<b>NET PROFIT:</b> $11.50']) {
+  for (const want of ['<b>Delivery Cafe</b> · <i>so far</i>', '<b>Orders:</b> 3', '<b>Product Sales:</b> $5.50', '<b>Delivery Sales:</b> $6.00', '<b>Total Cash:</b> $11.50', '<b>Total KHQR:</b> $0.00', '<b>TOTAL SALES:</b> $11.50']) {
     assert.ok(text.includes(want), `${want}\n---\n${text}`);
   }
 });
@@ -356,7 +356,7 @@ test('/report: only linked owner/admins, only their shops, only in private chat'
   assert.equal(toOwner0[0].fileName, 'Business_Report_2026-12-06.xlsx');
   assert.match(toOwner0[0].text, /DAILY REPORT \(Sun 6 Dec 2026\)<\/b>\n<b>Command Cafe<\/b>/);
   assert.ok(toOwner0[0].text.includes('<b>Product Sales:</b> $2.50'));
-  assert.equal(readBook(toOwner0[0].bytes!).Summary.find((x) => x[0] === 'TOTAL INCOME')?.[1], 2.5, 'the attached file is a real workbook');
+  assert.equal(readBook(toOwner0[0].bytes!).Summary.find((x) => x[0] === 'TOTAL SALES')?.[1], 2.5, 'the attached file is a real workbook');
 
   // Telegram refuses the file: the figures still arrive as a message
   const tgNoFiles = fakeTelegram({ refuseFiles: true });
@@ -502,7 +502,7 @@ test('cron endpoint: CRON_SECRET required', async () => {
     assert.equal(body.businessDay, '2026-12-01');
     assert.equal(body.monthly, null);
     assert.equal(body.sent, 3);
-    assert.ok(tg.sent.some((s) => s.chat_id === '4242' && s.text.includes('Webhook Cafe') && s.text.includes('<b>Orders:</b> 0') && s.text.includes('<b>NET PROFIT:</b> $0.00')));
+    assert.ok(tg.sent.some((s) => s.chat_id === '4242' && s.text.includes('Webhook Cafe') && s.text.includes('<b>Orders:</b> 0') && s.text.includes('<b>TOTAL SALES:</b> $0.00')));
     const again = await (await GET(new Request('http://x/api/cron/telegram-reports?day=2026-12-01', { headers: auth }))).json();
     assert.equal(again.sent, 0);
     assert.equal(again.skipped, 3);

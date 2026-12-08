@@ -41,22 +41,21 @@ export function buildReportWorkbook(r: ShopReport): Buffer {
     [null, null],
     ['Orders', f.orders],
     ['Product Sales', f.productSales],
-    ['Delivery Income', f.deliveryIncome],
-    ['Other Income', f.otherIncome],
-    ['TOTAL INCOME', f.totalIncome],
-    ['TOTAL EXPENSES', f.totalExpenses],
-    ['NET PROFIT', f.netProfit],
+    ['Delivery Sales', f.deliverySales],
+    ['Total Cash', f.cash],
+    ['Total KHQR', f.khqr],
+    ['Discounts', -f.discounts],
+    ['Cancelled orders', f.cancelled.orders],
+    ['Cancelled amount', f.cancelled.amount],
+    ['Unpaid orders', f.unpaid.orders],
+    ['Unpaid amount', f.unpaid.amount],
+    ['TOTAL SALES', f.totalSales],
     [null, null],
     ['Details', null],
     ['Gross sales (before discounts)', s.gross],
-    ['Discounts', -s.discount],
     ['Tax', s.tax],
     ['Average order', s.average],
     ['Orders paid in riel', s.paidInKhr],
-    ['Cancelled orders', s.cancelled.orders],
-    ['Cancelled amount', s.cancelled.amount],
-    ['Unpaid / open orders', s.open.orders],
-    ['Unpaid / open amount', s.open.amount],
     [`Previous period (${r.previous.label})`, r.previous.net],
     ['Previous period orders', r.previous.completed],
     ['Peak hour', r.busiestHour ? `${pad(r.busiestHour.hour)}:00-${pad((r.busiestHour.hour + 1) % 24)}:00 (${r.busiestHour.orders} orders)` : '-'],
@@ -64,10 +63,10 @@ export function buildReportWorkbook(r: ShopReport): Buffer {
     ['Cash difference (counted - expected)', r.shifts.cashDifference],
     ['Shifts short', r.shifts.shortages],
     [null, null],
-    ['Note', 'Sales count completed orders only. Other income and expenses are not recorded in Scandine yet.'],
+    ['Note', 'Sales, payment totals and discounts count completed orders only. Amounts are in USD, including orders paid in riel.'],
   ];
   const sumWs = sheet(summary, [38, 30], [], -1);
-  const moneyRows = new Set(['Product Sales', 'Delivery Income', 'Other Income', 'TOTAL INCOME', 'TOTAL EXPENSES', 'NET PROFIT', 'Gross sales (before discounts)', 'Discounts', 'Tax', 'Average order', 'Cancelled amount', 'Unpaid / open amount', 'Cash difference (counted - expected)']);
+  const moneyRows = new Set(['Product Sales', 'Delivery Sales', 'Total Cash', 'Total KHQR', 'Discounts', 'Cancelled amount', 'Unpaid amount', 'TOTAL SALES', 'Gross sales (before discounts)', 'Tax', 'Average order', 'Cash difference (counted - expected)']);
   summary.forEach((row, i) => {
     const ref = XLSX.utils.encode_cell({ r: i, c: 1 });
     if (sumWs[ref] && typeof sumWs[ref].v === 'number' && (moneyRows.has(String(row[0])) || String(row[0]).startsWith('Previous period ('))) sumWs[ref].z = USD;
