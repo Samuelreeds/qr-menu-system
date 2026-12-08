@@ -1,15 +1,17 @@
+import { getServerSession } from 'next-auth';
 import { checkShopAccess } from '@/lib/shop-guard';
-import { prisma } from '@/lib/prisma'; 
+import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 // Admin pages read the database for the current shop on every request; never prerender them at build time.
 export const dynamic = "force-dynamic";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
-  // Get the current shop ID
-  const shop = await prisma.shop.findFirst({ orderBy: { createdAt: 'asc' } });
-  
-  if (shop) {
-    const access = await checkShopAccess(shop.id);
-    
+  // The signed-in user's shop, carried in the JWT (set at login), so no extra lookup is needed.
+  const session = await getServerSession(authOptions);
+  const shopId = (session as { user?: { shopId?: string | null } } | null)?.user?.shopId;
+
+  if (shopId) {
+    const access = await checkShopAccess(shopId);
+
     // ENFORCE THE KILL SWITCH
     if (!access.allowed && access.reason === 'LOCKED') {
       return (

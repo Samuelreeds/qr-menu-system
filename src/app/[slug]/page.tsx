@@ -1,4 +1,4 @@
-// src/app/[shopSlug]/page.tsx
+// src/app/[slug]/page.tsx
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import MenuClient from '@/components/shared/MenuClient';
@@ -42,8 +42,7 @@ export default async function ShopMenuPage({
           deletedAt: null, // <-- ADD THIS LINE
         },
         include: {
-          category: true,
-          variants: true, 
+          variants: true,
         },
       },
     },
@@ -63,23 +62,24 @@ export default async function ShopMenuPage({
     tableLabel: null as string | null,
   };
 
-  if (tableId) {
-    const tableRecord = await (prisma as any).table.findUnique({
-      where: { id: tableId },
-    });
+  // The table lookup and the plan lookup are independent: run them together.
+  const [tableRecord, planLimits] = await Promise.all([
+    tableId
+      ? (prisma as any).table.findUnique({ where: { id: tableId } })
+      : Promise.resolve(null),
+    // ENFORCEMENT: Fetch the effective capabilities for this shop to apply downgrade logic
+    getShopLimitsAndFeatures(shop.id),
+  ]);
 
-    if (tableRecord && tableRecord.shopId === shop.id && tableRecord.isActive) {
-      tableContext = {
-        isValid: true,
-        tableId: tableRecord.id,
-        tableLabel: tableRecord.label,
-      };
-    }
+  if (tableRecord && tableRecord.shopId === shop.id && tableRecord.isActive) {
+    tableContext = {
+      isValid: true,
+      tableId: tableRecord.id,
+      tableLabel: tableRecord.label,
+    };
   }
 
-  // ENFORCEMENT: Fetch the effective capabilities for this shop to apply downgrade logic
-  const planLimits = await getShopLimitsAndFeatures(shop.id);
-  
+
   const effectiveMaxBanners = (planLimits as any)?.maxBanners || 1;
   const effectiveCustomSocials = (planLimits as any)?.customSocials || false;
   const multiLanguageEnabled = !!(planLimits as any)?.featMultipleLanguage;
@@ -144,6 +144,9 @@ export default async function ShopMenuPage({
     discount: cat.discount || 0,
   }));
 
+  // Products' categories come from the shop's own category list, already loaded above.
+  const categoryById = new Map<string, any>((shop.categories || []).map((c: any) => [c.id, c]));
+
   const formattedProducts = (shop.products || []).map((product: any) => ({
     id: product.id,
     name: product.name,
@@ -156,8 +159,8 @@ export default async function ShopMenuPage({
     image: product.image || '', 
     categoryId: product.categoryId,
     category: { 
-      name: product.category?.name || 'Uncategorized',
-      discount: product.category?.discount || 0
+      name: categoryById.get(product.categoryId)?.name || 'Uncategorized',
+      discount: categoryById.get(product.categoryId)?.discount || 0
     },
     isPopular: product.isPopular || false,
     isSoldOut: product.isSoldOut || false,

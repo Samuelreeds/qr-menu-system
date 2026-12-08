@@ -122,6 +122,7 @@ model ShopUser {
   shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
 
   @@unique([userId, shopId])
+  @@index([shopId])
 }
 
 model Invite {
@@ -149,6 +150,8 @@ model Category {
   shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Cascade)
 
   products Product[]
+
+  @@index([shopId, sortOrder])
 }
 
 // --- PRODUCT RELATIONS ---
@@ -205,6 +208,9 @@ model Product {
   createdAt  DateTime    @default(now())
   deletedAt  DateTime?
   orderItems OrderItem[]
+
+  @@index([shopId, deletedAt])
+  @@index([categoryId])
 }
 
 // --- PROMOTIONAL BANNER MODEL ---
@@ -218,6 +224,8 @@ model Banner {
   shop   Shop   @relation(fields: [shopId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
+
+  @@index([shopId, sortOrder])
 }
 
 model ShopSettings {
@@ -363,6 +371,7 @@ model Order {
   updatedAt DateTime @updatedAt
 
   @@index([shopId])
+  @@index([shopId, createdAt])
   @@index([userId])
 }
 

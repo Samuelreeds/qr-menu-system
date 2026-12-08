@@ -69,7 +69,7 @@ export default async function AdminPage() {
     }),
     prisma.product.findMany({
       where: { shopId, deletedAt: null },
-      include: { category: true, variants: true, ingredients: true }, 
+      include: { variants: true, ingredients: true },
       orderBy: { createdAt: 'desc' }
     }),
     prisma.banner.findMany({
@@ -118,6 +118,9 @@ export default async function AdminPage() {
     isDrink: (c as any).isDrink || false 
   }));
 
+  // Products' categories come from the shop's own category list, already loaded above.
+  const categoryById = new Map(categories.map((c) => [c.id, c]));
+
   const formattedProducts = rawProducts.map((p) => ({
     id: p.id,
     name: p.name,
@@ -129,8 +132,8 @@ export default async function AdminPage() {
     image: p.image,
     category: {
       id: p.categoryId,
-      name: p.category.name,
-      discount: canUseCampaign ? p.category.discount : 0
+      name: categoryById.get(p.categoryId)?.name ?? 'Uncategorized',
+      discount: canUseCampaign ? (categoryById.get(p.categoryId)?.discount ?? 0) : 0
     },
     time: p.time || '15min',
     isPopular: p.isPopular,
