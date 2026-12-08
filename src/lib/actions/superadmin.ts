@@ -7,8 +7,9 @@ import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
-import { supabase } from './_shared';
 import { verifySuperAdmin } from './auth';
+import { deleteShopPermanently } from '@/lib/shop-deletion';
+import { builtInPlanData, isBuiltInPlan } from '@/lib/plans';
 
 export async function createInvite(formData: FormData) {
   if (!await verifySuperAdmin()) return { error: "Unauthorized" };
@@ -65,13 +66,17 @@ export async function updateShopPlan(formData: FormData) {
   
   const id = formData.get('id') as string;
   const plan = formData.get('plan') as string;
+  if (!id || !plan) return { error: "Shop and plan are required" };
   try {
     const shop = await prisma.shop.update({ 
       where: { id }, 
-      data: { plan },
+      // A plan set by a superadmin replaces any sign-up trial: clearing trialEndsAt stops the
+      // "trial ended -> FREE" check from undoing it the next time the owner opens the admin page.
+      data: { plan, trialEndsAt: null },
       select: { id: true, slug: true }
     });
     revalidatePath('/superadmin');
+    revalidatePath(`/superadmin/shop/${shop.id}`);
     if (shop.slug) revalidatePath(`/${shop.slug}`);
     revalidatePath(`/${shop.id}`);
   } catch (error) {}
@@ -105,61 +110,26 @@ export async function deleteShop(formData: FormData) {
   if (!await verifySuperAdmin()) return { error: "Unauthorized" };
 
   const id = formData.get('id') as string;
-  let success = false;
   let warningMsg: string | null = null;
 
   try { 
-    const shop = await prisma.shop.findUnique({
-      where: { id },
-      include: {
-        products: { select: { image: true } },
-        banners: { select: { image: true } },
-        settings: { select: { logo: true } }
-      }
-    });
-
+    const shop = await prisma.shop.findUnique({ where: { id }, select: { deletedAt: true } });
     if (!shop) return { error: "Shop not found" };
     if (!shop.deletedAt) return { error: "Shop must be soft-deleted before permanent deletion" };
 
-    const pathsToDelete: string[] = [];
-    const extractPath = (url: string | null | undefined) => {
-      if (!url || url.includes('unsplash.com') || url.startsWith('data:image')) return null;
-      try { 
-        const parts = url.split('/uploads/');
-        return parts.length > 1 ? parts[1] : null; 
-      } catch { return null; }
-    };
-
-    shop.products.forEach(p => { const path = extractPath(p.image); if (path) pathsToDelete.push(path); });
-    shop.banners.forEach(b => { const path = extractPath(b.image); if (path) pathsToDelete.push(path); });
-    if (shop.settings?.logo) { const path = extractPath(shop.settings.logo); if (path) pathsToDelete.push(path); }
-
-    await prisma.$transaction([
-      prisma.shopUser.deleteMany({ where: { shopId: id } }),
-      prisma.product.deleteMany({ where: { shopId: id } }),
-      prisma.category.deleteMany({ where: { shopId: id } }),
-      prisma.banner.deleteMany({ where: { shopId: id } }),
-      prisma.shopSettings.deleteMany({ where: { shopId: id } }),
-      prisma.shop.delete({ where: { id } })
-    ]); 
-    
-    success = true;
-
-    if (pathsToDelete.length > 0) {
-      const { error } = await supabase.storage.from('uploads').remove(pathsToDelete);
-      if (error) {
-        warningMsg = "Shop deleted from database, but failed to remove some files from storage.";
-      }
+    // Removes orders, menu, inventory, tables, settings and members, then the shop's images.
+    const res = await deleteShopPermanently(id);
+    if (res.storageError) {
+      warningMsg = "Shop deleted from database, but failed to remove some files from storage.";
     }
   } catch (error: any) {
+    console.error(`Permanent delete of shop ${id} failed:`, error);
     return { error: "Failed to permanently delete shop." };
   }
 
-  if (success) {
-    revalidatePath('/superadmin');
-    if (warningMsg) return { success: true, warning: warningMsg };
-    redirect('/superadmin');
-  }
+  revalidatePath('/superadmin');
+  if (warningMsg) return { success: true, warning: warningMsg };
+  redirect('/superadmin');
 }
 
 export async function softDeleteShop(formData: FormData) {
@@ -402,18 +372,18 @@ export async function togglePlanStatus(formData: FormData) {
         data: { status: newStatus }
       });
     } else {
+      // Only a built-in plan (FREE / PRO / PREMIUM) can be missing from the database. Save it
+      // with its real limits and features; a row of zeros would lock its shops out of adding items.
+      if (!isBuiltInPlan(id)) return { error: "Plan not found" };
       await (prisma as any).plan.create({
-        data: {
-          id: id.length < 10 ? id : undefined,
-          name: id,
-          slug: id.toLowerCase(),
-          status: newStatus
-        }
+        data: { ...builtInPlanData(id), status: newStatus }
       });
     }
     revalidatePath('/superadmin');
     revalidatePath('/', 'layout');
-  } catch (error) {}
+  } catch (error) {
+    console.error(`Toggling plan ${id} failed:`, error);
+  }
 }
 
 export async function createSuperAdminUser(formData: FormData) {

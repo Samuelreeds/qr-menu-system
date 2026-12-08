@@ -46,7 +46,7 @@ export default function SuperAdminClient({ shops, invites, users, plans = [], sh
     (state, action: { type: string; id: string; payload?: any }) => {
       switch (action.type) {
         case 'toggleStatus': return state.map(s => s.id === action.id ? { ...s, status: s.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE' } : s);
-        case 'updatePlan': return state.map(s => s.id === action.id ? { ...s, plan: action.payload } : s);
+        case 'updatePlan': return state.map(s => s.id === action.id ? { ...s, plan: action.payload, planOptionId: action.payload } : s);
         case 'softDelete': return state.map(s => s.id === action.id ? { ...s, deletedAt: new Date() } : s);
         case 'restore': return state.map(s => s.id === action.id ? { ...s, deletedAt: null } : s);
         case 'delete': return state.filter(s => s.id !== action.id);
@@ -458,13 +458,17 @@ export default function SuperAdminClient({ shops, invites, users, plans = [], sh
                               }}>
                                 <input type="hidden" name="id" value={shop.id} />
                                 <select 
-                                  key={`${shop.id}-${shop.plan}`} 
+                                  key={`${shop.id}-${shop.planOptionId ?? shop.plan}`} 
                                   name="plan" 
-                                  defaultValue={shop.plan} 
+                                  defaultValue={shop.planOptionId ?? shop.plan} 
                                   onChange={(e) => e.target.form?.requestSubmit()}
                                   className="bg-white border border-gray-200 text-xs font-bold rounded-lg px-2 py-1 outline-none cursor-pointer"
                                 >
-                                  {optPlans.filter(p => p.status === 'ACTIVE' || p.id === shop.plan).map(p => (
+                                  {/* A plan value with no matching plan is shown as-is, so it is never changed by accident. */}
+                                  {!shop.planOptionId && (
+                                    <option value={shop.plan}>{shop.plan} (not set up)</option>
+                                  )}
+                                  {optPlans.filter(p => p.status === 'ACTIVE' || p.id === shop.planOptionId).map(p => (
                                     <option key={p.id} value={p.id}>{p.name}</option>
                                   ))}
                                 </select>

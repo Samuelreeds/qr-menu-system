@@ -3,7 +3,9 @@ import { notFound, redirect } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, ExternalLink, Power, PowerOff, RefreshCw, Upload, Download, AlertTriangle, FileText, ArrowRight, CheckCircle2, XCircle, Info, Trash2 } from 'lucide-react';
 import { updateShopPlan, toggleShopStatus, softDeleteShop, restoreShop, updateShopLimits, importMenuData, executeMenuImport, verifySuperAdmin, deleteShop } from '@/lib/actions';
-import { PLAN_LIMITS } from '@/lib/shop-guard';
+import { getPlanDefaultLimits } from '@/lib/shop-guard';
+import { getPlanCatalog, matchPlanId } from '@/lib/plans';
+import SuperAdminTelegramToggle from '@/components/SuperAdminTelegramToggle';
 import { getServerSession } from 'next-auth';
 import MenuModerationClient from './MenuModerationClient';
 
@@ -43,6 +45,7 @@ export default async function SuperAdminShopDetail(props: {
     where: { id },
     include: {
       products: { 
+        where: { deletedAt: null },
         select: {
           id: true,
           name: true,
@@ -54,7 +57,7 @@ export default async function SuperAdminShopDetail(props: {
         take: limit + 1
       },
       shopUsers: { include: { user: true } },
-      _count: { select: { products: true } }
+      _count: { select: { products: { where: { deletedAt: null } } } }
     }
   });
 
@@ -69,9 +72,13 @@ export default async function SuperAdminShopDetail(props: {
 
   const ownerEmail = shop.shopUsers[0]?.user?.email || 'No owner email attached';
   
-  const rawPlan = shop.plan as string | undefined;
-  const currentPlan = rawPlan && rawPlan in PLAN_LIMITS ? (rawPlan as keyof typeof PLAN_LIMITS) : 'FREE';
-  const defaults = PLAN_LIMITS[currentPlan];
+  // The same plan list as the dashboard, and the limits the shop's plan really gives it.
+  const [plans, defaults] = await Promise.all([
+    getPlanCatalog(),
+    getPlanDefaultLimits(shop.plan),
+  ]);
+  const currentPlanId = matchPlanId(plans, shop.plan);
+  const currentPlanName = plans.find((p) => p.id === currentPlanId)?.name ?? shop.plan;
 
   // CSV Template Data (with UTF-8 BOM to preserve Khmer/Chinese in Excel)
   const csvTemplate = "data:text/csv;charset=utf-8,%EF%BB%BF" + encodeURIComponent(
@@ -119,10 +126,12 @@ export default async function SuperAdminShopDetail(props: {
               await updateShopPlan(fd);
             }} className="flex items-center gap-2 mt-1">
                <input type="hidden" name="id" value={shop.id} />
-               <select name="plan" defaultValue={shop.plan} className="bg-gray-50 border border-gray-200 text-sm font-bold text-gray-900 rounded-xl px-3 py-2 outline-none w-full cursor-pointer">
-                 <option value="FREE">FREE</option>
-                 <option value="PRO">PRO</option>
-                 <option value="PREMIUM">PREMIUM</option>
+               <select name="plan" defaultValue={currentPlanId ?? shop.plan} className="bg-gray-50 border border-gray-200 text-sm font-bold text-gray-900 rounded-xl px-3 py-2 outline-none w-full cursor-pointer">
+                 {/* A plan value with no matching plan is shown as-is, so Save never changes it by accident. */}
+                 {!currentPlanId && <option value={shop.plan}>{shop.plan} (not set up)</option>}
+                 {plans.filter((p) => p.status === 'ACTIVE' || p.id === currentPlanId).map((p) => (
+                   <option key={p.id} value={p.id}>{p.name}</option>
+                 ))}
                </select>
                <button type="submit" className="bg-blue-600 text-white text-xs font-bold px-3 py-2.5 rounded-xl hover:bg-blue-700 transition">Save</button>
             </form>
@@ -199,6 +208,13 @@ export default async function SuperAdminShopDetail(props: {
             )}
           </div>
         </div>
+
+        {/* --- TELEGRAM NOTIFICATIONS (staff calls & new-order alerts need this on) --- */}
+        <SuperAdminTelegramToggle
+          shopId={shop.id}
+          initialStatus={shop.telegramNotificationsEnabled}
+          shopName={shop.name}
+        />
 
         {/* --- MENU IMPORT MODULE (UPGRADED UI) --- */}
         <div className="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-gray-100">
@@ -496,7 +512,7 @@ export default async function SuperAdminShopDetail(props: {
               <p className="text-[10px] text-gray-500 mt-0.5">Leave blank to use default plan limits</p>
             </div>
             <span className="text-[10px] font-bold bg-gray-100 text-gray-600 px-3 py-1 rounded-full uppercase tracking-wider">
-              {currentPlan} Defaults
+              {currentPlanName} Defaults
             </span>
           </div>
           

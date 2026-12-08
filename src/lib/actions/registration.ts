@@ -6,6 +6,8 @@ import { prisma } from '@/lib/prisma';
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import { verifySuperAdmin } from './auth';
+import { DEMO_LIFETIME_MS, isExpiredDemo } from '@/lib/demo';
+import { deleteShopPermanently, purgeExpiredDemos } from '@/lib/shop-deletion';
 
 export async function validateInviteToken(token: string) {
   if (!token) return { valid: false, error: "No token provided" };
@@ -161,12 +163,29 @@ export async function ensureDemoAccountExists(demoId: string = 'default') {
     const demoEmail = `demo_${demoId}@scandine.xyz`;
     const slug = `demo-cafe-${demoId}`;
 
+    // Demo accounts live for 24 hours. Clear out any whose time is up (including this
+    // visitor's own, if theirs has expired) before handing out a demo.
+    try {
+      await purgeExpiredDemos(10);
+    } catch (e) {
+      console.error('Demo cleanup failed:', e);
+    }
+
     const existingUser = await prisma.user.findUnique({ 
       where: { email: demoEmail },
-      select: { id: true } 
+      select: { id: true, shopUsers: { select: { shop: { select: { id: true, isDemo: true, expiresAt: true } } } } }
     });
 
-    if (existingUser) return { success: true };
+    if (existingUser) {
+      const demoShop = existingUser.shopUsers[0]?.shop;
+      if (demoShop && !isExpiredDemo(demoShop)) return { success: true };
+      // Expired, or left without a shop: remove what is left so a fresh demo can be made below.
+      if (demoShop) await deleteShopPermanently(demoShop.id, { deleteOrphanedUsers: true });
+      await prisma.user.deleteMany({ where: { id: existingUser.id, shopUsers: { none: {} }, isSuperAdmin: false } });
+    }
+    // A demo shop left behind without its user would block the slug.
+    const strayShop = await prisma.shop.findUnique({ where: { slug }, select: { id: true, isDemo: true } });
+    if (strayShop?.isDemo) await deleteShopPermanently(strayShop.id, { deleteOrphanedUsers: true });
 
     const DEMO_PRODUCT_IMAGE = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MDAiIGhlaWdodD0iNDAwIj48cmVjdCB3aWR0aD0iNDAwIiBoZWlnaHQ9IjQwMCIgZmlsbD0iI2ZmZWRkNSIvPjx0ZXh0IHg9IjUwJSIgeT0iNTAlIiBkb21pbmFudC1iYXNlbGluZT0ibWlkZGxlIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBmb250LWZhbWlseT0ic2Fucy1zZXJpZiIgZm9udC1zaXplPSIyNCIgZm9udC13ZWlnaHQ9ImJvbGQiIGZpbGw9IiNmOTczMTYiPkNhZmU8L3RleHQ+PC9zdmc+";
     const DEMO_LOGO_IMAGE = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MDAiIGhlaWdodD0iNDAwIj48cmVjdCB3aWR0aD0iNDAwIiBoZWlnaHQ9IjQwMCIgZmlsbD0iI2Y5NzMxNiIgcng9IjEwMCIvPjx0ZXh0IHg9IjUwJSIgeT0iNTAlIiBkb21pbmFudC1iYXNlbGluZT0ibWlkZGxlIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBmb250LWZhbWlseT0ic2Fucy1zZXJpZiIgZm9udC1zaXplPSIxMjAiIGZvbnQtd2VpZ2h0PSJib2xkIiBmaWxsPSIjZmZmZmZmIj5TPC90ZXh0Pjwvc3ZnPg==";
@@ -183,7 +202,7 @@ export async function ensureDemoAccountExists(demoId: string = 'default') {
         }).catch(() => {});
     } catch(e) {}
 
-    const expirationTime = new Date(Date.now() + 60 * 1000);
+    const expirationTime = new Date(Date.now() + DEMO_LIFETIME_MS);
 
     const shop = await prisma.shop.create({
       data: { 
@@ -197,12 +216,13 @@ export async function ensureDemoAccountExists(demoId: string = 'default') {
     });
     const shopId = shop.id;
     
-    const newUser = await prisma.user.create({
-      data: { email: demoEmail, password: hashedPassword }
-    });
-    
-    await prisma.shopUser.create({
-      data: { userId: newUser.id, shopId: shopId, role: "OWNER" as any }
+    // User and membership in one step, so the cleanup never sees a demo user without a shop.
+    await prisma.user.create({
+      data: {
+        email: demoEmail,
+        password: hashedPassword,
+        shopUsers: { create: { shopId, role: "OWNER" } },
+      }
     });
     
     await prisma.shopSettings.create({

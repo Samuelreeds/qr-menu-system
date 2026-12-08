@@ -1,12 +1,9 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { createClient } from '@supabase/supabase-js';
+import { purgeExpiredDemos } from '@/lib/shop-deletion';
 
 export const dynamic = 'force-dynamic';
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-const supabase = createClient(supabaseUrl, supabaseKey);
+export const maxDuration = 300;
 
 export async function GET(req: Request) {
   // Optional security check if triggered externally (like via Vercel Cron or GitHub Actions)
@@ -15,70 +12,10 @@ export async function GET(req: Request) {
     return new NextResponse('Unauthorized', { status: 401 });
   }
 
-  let demoShopsDeleted = 0;
-  let failedShopDeletions = 0;
-
   try {
-    // --- 1. CLEANUP EXPIRED DEMO SHOPS ---
-    const now = new Date();
-    
-    const expiredDemoShops = await prisma.shop.findMany({
-      where: {
-        isDemo: true,
-        expiresAt: {
-          lte: now
-        }
-      },
-      include: {
-        products: { select: { image: true } },
-        banners: { select: { image: true } },
-        settings: { select: { logo: true } }
-      }
-    });
-
-    for (const shop of expiredDemoShops) {
-       try {
-          const pathsToDelete: string[] = [];
-          const extractPath = (url: string | null | undefined) => {
-            if (!url || url.includes('unsplash.com') || url.startsWith('data:image')) return null;
-            try { 
-              const parts = url.split('/uploads/');
-              return parts.length > 1 ? parts[1] : null; 
-            } catch { return null; }
-          };
-
-          // Collect images to delete from Supabase
-          shop.products.forEach((p: any) => { const path = extractPath(p.image); if (path) pathsToDelete.push(path); });
-          shop.banners.forEach((b: any) => { const path = extractPath(b.image); if (path) pathsToDelete.push(path); });
-          if (shop.settings?.logo) { const path = extractPath(shop.settings.logo); if (path) pathsToDelete.push(path); }
-
-          // Delete all related records within a transaction
-          await prisma.$transaction([
-            prisma.shopUser.deleteMany({ where: { shopId: shop.id } }),
-            prisma.product.deleteMany({ where: { shopId: shop.id } }),
-            prisma.category.deleteMany({ where: { shopId: shop.id } }),
-            prisma.banner.deleteMany({ where: { shopId: shop.id } }),
-            prisma.shopSettings.deleteMany({ where: { shopId: shop.id } }),
-            prisma.order.deleteMany({ where: { shopId: shop.id } }), 
-            prisma.table.deleteMany({ where: { shopId: shop.id } }),
-            prisma.staffCallRequest.deleteMany({ where: { shopId: shop.id } }),
-            prisma.ingredient.deleteMany({ where: { shopId: shop.id } }),
-            prisma.stockLog.deleteMany({ where: { shopId: shop.id } }),
-            prisma.shop.delete({ where: { id: shop.id } })
-          ]);
-
-          demoShopsDeleted++;
-
-          // Delete images from Supabase if any exist
-          if (pathsToDelete.length > 0) {
-             await supabase.storage.from('uploads').remove(pathsToDelete);
-          }
-
-       } catch (err) {
-          failedShopDeletions++;
-          console.error(`Failed to delete expired demo shop ${shop.id}:`, err);
-       }
-    }
+    // --- 1. DELETE DEMO ACCOUNTS PAST THEIR 24 HOURS (shop, its data, images and demo user) ---
+    const demo = await purgeExpiredDemos(100);
+    if (demo.failed) console.error(`Demo cleanup: ${demo.failed} shop(s) failed to delete`);
 
     // --- 2. EXISTING TELEGRAM CLEANUP LOGIC ---
     const botToken = process.env.TELEGRAM_BOT_TOKEN;
@@ -132,10 +69,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ 
       success: true, 
       message: "Cleanup tasks complete", 
-      demoShops: {
-          deleted: demoShopsDeleted,
-          failed: failedShopDeletions
-      },
+      demoShops: demo,
       telegramAlerts: {
           processed: processedTelegramRequests,
           deletedOrCleared: deletedTelegramCount,

@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import MenuClient from '@/components/shared/MenuClient';
 import CustomerEntryGate from '@/components/shared/CustomerEntryGate';
 import { getShopLimitsAndFeatures } from '@/lib/shop-guard';
+import { isExpiredDemo } from '@/lib/demo';
 
 export const revalidate = 0; 
 
@@ -49,7 +50,7 @@ export default async function ShopMenuPage({
   });
 
   // SECURITY GUARD: Prevent public access to locked or soft-deleted shops
-  if (!shop || shop.status === 'LOCKED' || shop.deletedAt) {
+  if (!shop || shop.status === 'LOCKED' || shop.deletedAt || isExpiredDemo(shop)) {
     notFound();
   }
 

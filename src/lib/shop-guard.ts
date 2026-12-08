@@ -60,6 +60,35 @@ export const getShopPlanState = cache(async (shopId: string) => {
 });
 
 /**
+ * Finds what a shop's `plan` value refers to: a plan row in the database (matched by id, or by
+ * slug, e.g. "BASIC" -> slug "basic"), and the built-in fallback limits.
+ * Shared by limit enforcement and the superadmin pages so both always agree.
+ */
+export const resolvePlan = cache(async (plan: string | null | undefined) => {
+  const raw = plan || 'FREE';
+  const legacyKey: keyof typeof PLAN_LIMITS = raw in PLAN_LIMITS ? (raw as keyof typeof PLAN_LIMITS) : 'FREE';
+  let dbPlan: any = null;
+  try {
+    dbPlan = await (prisma as any).plan.findFirst({
+      where: { OR: [{ id: raw }, { slug: raw.toLowerCase() }] }
+    });
+  } catch (e) {
+    console.warn("Could not fetch DB plan:", e);
+  }
+  return { legacyKey, legacyLimits: PLAN_LIMITS[legacyKey], dbPlan };
+});
+
+/** A plan's own limits, before any per-shop override. */
+export async function getPlanDefaultLimits(plan: string | null | undefined) {
+  const { legacyLimits, dbPlan } = await resolvePlan(plan);
+  return {
+    maxProducts: dbPlan?.maxProducts ?? legacyLimits.maxProducts,
+    maxCategories: dbPlan?.maxCategories ?? legacyLimits.maxCategories,
+    maxBanners: dbPlan?.maxBanners ?? legacyLimits.maxBanners,
+  };
+}
+
+/**
  * Resolves the ultimate limits and features for a shop.
  * Priority: Per-Shop Overrides > Dynamic DB Plan Settings > Legacy Hardcoded Defaults
  * OPTIMIZATION: Wrapped in React cache to prevent duplicate DB queries during the same request lifecycle.
@@ -68,17 +97,7 @@ export const getShopLimitsAndFeatures = cache(async (shopId: string) => {
   const state: any = await getShopPlanState(shopId);
   if (!state) return null;
 
-  const planKey = (state.plan as keyof typeof PLAN_LIMITS) in PLAN_LIMITS ? (state.plan as keyof typeof PLAN_LIMITS) : 'FREE';
-  const legacyLimits = PLAN_LIMITS[planKey];
-
-  let dbPlan: any = null;
-  try {
-    dbPlan = await (prisma as any).plan.findFirst({
-      where: { OR: [{ id: state.plan }, { slug: state.plan.toLowerCase() }] }
-    });
-  } catch (e) {
-    console.warn("Could not fetch DB plan:", e);
-  }
+  const { legacyKey: planKey, legacyLimits, dbPlan } = await resolvePlan(state.plan);
 
   // 1. Resolve Limits
   const maxProducts = state.overrideMaxProducts ?? dbPlan?.maxProducts ?? legacyLimits.maxProducts;
@@ -158,7 +177,11 @@ export async function checkShopAccess(shopId: string) {
 
   let currentPlan = shop.plan;
 
-  if (shop.trialEndsAt && new Date() > shop.trialEndsAt && shop.plan !== 'FREE') {
+  // A finished trial drops the shop to FREE, unless it is paid up. (A superadmin assigning a
+  // plan clears trialEndsAt, so a plan set by hand is never undone here.)
+  const now = new Date();
+  const isPaidUp = !!shop.paidUntil && shop.paidUntil > now;
+  if (shop.trialEndsAt && now > shop.trialEndsAt && shop.plan !== 'FREE' && !isPaidUp) {
     await prisma.shop.update({
       where: { id: shop.id },
       data: { plan: 'FREE' }

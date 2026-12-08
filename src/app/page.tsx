@@ -4,6 +4,7 @@ import { signIn } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import { ensureDemoAccountExists } from '@/lib/actions';
+import { DEMO_LIFETIME_MS } from '@/lib/demo';
 import { 
   Store, Utensils, ShieldCheck, ArrowRight, 
   Settings, Check, Zap, MessageCircle, Phone, 
@@ -32,11 +33,11 @@ export default function HomePage() {
     let demoId = localStorage.getItem('demo_session_id');
     const demoExpiry = localStorage.getItem('demo_session_expiry');
 
-    // If no session, or session expired (1 hour), generate a new one!
+    // If no session, or the demo's 24 hours are up, start a new one (the server deletes the old one).
     if (!demoId || !demoExpiry || now > parseInt(demoExpiry)) {
       demoId = Math.random().toString(36).substring(2, 10);
       localStorage.setItem('demo_session_id', demoId);
-      localStorage.setItem('demo_session_expiry', (now + 60 * 60 * 1000).toString()); // 1 Hour Expiry
+      localStorage.setItem('demo_session_expiry', (now + DEMO_LIFETIME_MS).toString());
       setDemoSlug(`demo-cafe-${demoId}`);
     }
     return demoId;

@@ -5,6 +5,7 @@ import AdminDashboard from '@/features/admin/AdminDashboard';
 import { getShopPlanState, getShopLimitsAndFeatures } from '@/lib/shop-guard';
 import { redirect } from 'next/navigation';
 import { ShiftProvider } from '@/context/ShiftContext'; // <--- ADDED IMPORT
+import { isExpiredDemo } from '@/lib/demo';
 
 export const revalidate = 0;
 
@@ -22,6 +23,22 @@ export default async function AdminPage() {
   const shopUser = user.shopUsers[0];
   const shop = shopUser.shop;
   const shopId = shop.id;
+
+  if (isExpiredDemo(shop)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F9FAFB] p-4 font-sans text-center">
+        <div className="bg-white p-8 rounded-3xl shadow-sm border border-gray-200 max-w-md w-full">
+          <h1 className="text-2xl font-black text-gray-900 mb-2">Demo Ended</h1>
+          <p className="text-gray-500 text-sm mb-8 leading-relaxed">
+            Demo accounts last 24 hours, and this one has ended. Its data is being deleted. You can start a new demo from the homepage.
+          </p>
+          <a href="/" className="inline-flex w-full justify-center bg-gray-900 text-white px-6 py-3.5 rounded-xl font-bold shadow-md hover:bg-gray-800 transition-all active:scale-[0.98]">
+            Back to Homepage
+          </a>
+        </div>
+      </div>
+    );
+  }
 
   if (shop.status === 'LOCKED' || (shop as any).deletedAt) {
     return (
