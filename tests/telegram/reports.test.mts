@@ -15,20 +15,40 @@ const { PrismaClient } = await import('@prisma/client');
 const { PrismaPg } = await import('@prisma/adapter-pg');
 const P = await import('../../src/lib/telegram-reports/period.ts');
 const { buildShopReport } = await import('../../src/lib/telegram-reports/build.ts');
-const { formatReport, TELEGRAM_LIMIT } = await import('../../src/lib/telegram-reports/format.ts');
+const { formatCaption, reportFileName, CAPTION_LIMIT } = await import('../../src/lib/telegram-reports/format.ts');
+const { buildReportWorkbook } = await import('../../src/lib/telegram-reports/excel.ts');
+const XLSX = await import('xlsx');
+/** Reads a generated workbook back: { sheetName: rows[][] }. */
+const readBook = (buf: Uint8Array) => {
+  const wb = XLSX.read(buf, { type: 'buffer' });
+  return Object.fromEntries(wb.SheetNames.map((n) => [n, XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: null }) as any[][]]));
+};
 const S = await import('../../src/lib/telegram-reports/service.ts');
 const { createTelegramApi } = await import('../../src/lib/telegram-reports/telegram.ts');
 
 const db: any = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) } as any);
 
 // ---------------------------------------------------------------- fake Telegram
-type Sent = { method: string; chat_id: string; text: string };
-function fakeTelegram(opts: { blocked?: Set<string> } = {}) {
+type Sent = { method: string; chat_id: string; text: string; fileName?: string; bytes?: Uint8Array };
+function fakeTelegram(opts: { blocked?: Set<string>; refuseFiles?: boolean } = {}) {
   const sent: Sent[] = [];
   const fetchImpl = async (u: any, init: any) => {
     const method = String(u).split('/').pop()!;
-    const body = JSON.parse(init.body || '{}');
     assert.ok(String(u).includes('/botTEST-TOKEN/'), 'uses the configured token');
+    if (method === 'sendDocument') {
+      const form = init.body as FormData;
+      assert.ok(form instanceof FormData, 'files go as multipart');
+      assert.equal(form.get('parse_mode'), 'HTML');
+      const caption = String(form.get('caption'));
+      assert.ok(caption.length <= 1024, 'caption within Telegram limit');
+      const chat = String(form.get('chat_id'));
+      if (opts.blocked?.has(chat)) return new Response(JSON.stringify({ ok: false, description: 'Forbidden: bot was blocked by the user' }), { status: 403 });
+      if (opts.refuseFiles) return new Response(JSON.stringify({ ok: false, description: 'Bad Request: file rejected' }), { status: 400 });
+      const doc = form.get('document') as File;
+      sent.push({ method, chat_id: chat, text: caption, fileName: doc.name, bytes: new Uint8Array(await doc.arrayBuffer()) });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: sent.length } }));
+    }
+    const body = JSON.parse(init.body || '{}');
     if (method === 'sendMessage') {
       assert.equal(body.parse_mode, 'HTML');
       assert.ok(body.text.length <= 4096, 'within Telegram limit');
@@ -79,7 +99,7 @@ test('business day closes at 23:00 Cambodia time', () => {
   assert.equal(p.start.toISOString(), '2026-12-06T16:00:00.000Z'); // 6 Dec 23:00 +07
   assert.equal(p.end.toISOString(), '2026-12-07T16:00:00.000Z'); // 7 Dec 23:00 +07
   assert.equal(p.label, 'Mon 7 Dec 2026');
-  assert.equal(p.window, '6 Dec 23:00 → 7 Dec 23:00');
+  assert.equal(p.window, '6 Dec 23:00 – 7 Dec 23:00');
   assert.deepEqual(P.businessDateOf(L(2026, 12, 7, 22, 59)), { y: 2026, m: 12, d: 7 });
   assert.deepEqual(P.businessDateOf(L(2026, 12, 7, 23, 0)), { y: 2026, m: 12, d: 8 }, '23:00 belongs to the next day');
   assert.deepEqual(P.businessDateOf(L(2026, 12, 31, 23, 30)), { y: 2027, m: 1, d: 1 });
@@ -188,31 +208,75 @@ test('report numbers: boundaries, income, cancellations, items, stock, cups, was
   assert.deepEqual(r.stock.low.map((l) => l.name), ['Cup 16oz'], '40/500 = 8% < 20%');
   assert.deepEqual(r.shifts, { closed: 1, cashDifference: -1.5, shortages: 1 });
 
-  const text = formatReport(r).join('\n');
-  for (const want of ['Daily report — Numbers Cafe', 'Mon 7 Dec 2026', '6 Dec 23:00 → 7 Dec 23:00', 'Net income: <b>$18.50</b> from 4 orders', 'Cash $12.50 (3) · KHQR $6.00 (1)',
-    'Cancelled: 1 ($3.00)', 'Iced Latte — 4 · $10.00', 'Cup 16oz: 6 pcs', 'Milk: 0.75 L (2 times)', 'Busiest hour:</b> 8am–9am', '📥 <b>Restocked:</b>\n• Milk: 5 L', 'Milk: -0.2 L', 'cash difference −$1.50', '1 short', 'Expenses']) {
-    assert.ok(text.includes(want), `report contains: ${want}\n---\n${text}`);
+  assert.equal(r.sales.productSales, 18.5);
+  assert.equal(r.sales.deliveryIncome, 0);
+  assert.equal(r.orders.length, 6, 'every order of the day, any status');
+
+  // the message: the owner's template, in this order
+  const text = formatCaption(r);
+  const LINE = '━━━━━━━━━━━━━━━━━━';
+  assert.equal(text, [
+    LINE, '📊 <b>DAILY REPORT (Mon 7 Dec 2026)</b>', '<b>Numbers Cafe</b>', LINE, '',
+    '<b>Orders:</b> 4', '<b>Product Sales:</b> $18.50', LINE,
+    '<b>Delivery Income:</b> $0.00', '<b>Other Income:</b> $0.00', LINE,
+    '<b>TOTAL INCOME:</b> $18.50', '<b>TOTAL EXPENSES:</b> $0.00', LINE,
+    '<b>NET PROFIT:</b> $18.50', LINE,
+  ].join('\n'));
+  assert.equal(reportFileName(r), 'Business_Report_2026-12-07.xlsx');
+
+  // the Excel file: template figures plus every detail
+  const book = readBook(buildReportWorkbook(r));
+  assert.deepEqual(Object.keys(book), ['Summary', 'Items', 'Payments', 'Stock', 'Orders']);
+  const val = (label: string) => book.Summary.find((x) => x[0] === label)?.[1];
+  for (const [label, v] of [['Orders', 4], ['Product Sales', 18.5], ['Delivery Income', 0], ['TOTAL INCOME', 18.5], ['TOTAL EXPENSES', 0], ['NET PROFIT', 18.5],
+    ['Discounts', -1], ['Cancelled orders', 1], ['Unpaid / open orders', 1], ['Shifts short', 1], ['Cash difference (counted - expected)', -1.5], ['Orders paid in riel', 1]] as const) {
+    assert.equal(val(label), v, `Summary ${label}`);
   }
+  assert.deepEqual(book.Items.slice(1), [['Iced Latte', 4, 10], ['Mocha', 2, 6], ['Croissant', 2, 3.5]]);
+  assert.deepEqual(book.Payments.slice(1, 3), [['Cash', 3, 12.5], ['KHQR', 1, 6]]);
+  const stock = book.Stock.slice(1).map((x) => x.slice(0, 4).join('|'));
+  for (const want of ['Cups & packaging (sold + damaged)|Cup 16oz|6|pcs', 'Waste / damaged|Milk|0.75|L', 'Restocked|Milk|5|L', 'Manual adjustment|Milk|-0.2|L', 'Low stock now|Cup 16oz|40|pcs']) {
+    assert.ok(stock.includes(want), `Stock sheet has ${want}: ${JSON.stringify(stock)}`);
+  }
+  assert.deepEqual(book.Orders[1].slice(1, 4), ['2026-12-06', '23:00', 'Takeaway'], 'shop time, first second of the business day');
+  assert.deepEqual(book.Orders.slice(1).map((x) => x[7]), ['Completed', 'Completed', 'Completed', 'Cancelled', 'Pending', 'Completed']);
+  assert.equal(book.Orders[2][6], 'KHR');
 
   // the same shop, the whole month: every order of December counted once, by business day
   const m = await buildShopReport(db, shop.id, P.monthlyPeriod(2026, 12));
   assert.equal(m.sales.completed, 6);
   assert.deepEqual(m.days.map((d) => [d.key, d.orders, d.net]), [['2026-12-06', 1, 10], ['2026-12-07', 4, 18.5], ['2026-12-08', 1, 22.5]], 'the 22:59 and 23:00 orders land on different days');
   assert.equal(m.busiestHour, null);
-  assert.ok(formatReport(m).join('\n').includes('Best day: Tue 8 Dec — $22.50 (1 orders)'));
+  const mt = formatCaption(m);
+  assert.ok(mt.includes('📊 <b>MONTHLY REPORT (December 2026)</b>') && mt.includes('<b>Orders:</b> 6') && mt.includes('<b>NET PROFIT:</b> $51.00'), mt);
+  assert.equal(reportFileName(m), 'Business_Report_2026-12.xlsx');
+  assert.deepEqual(readBook(buildReportWorkbook(m))['By day'].slice(1), [['2026-12-06', 1, 10], ['2026-12-07', 4, 18.5], ['2026-12-08', 1, 22.5]]);
 });
 
-test('long reports split into several messages under the Telegram limit, and names are escaped', async () => {
+test('delivery orders count as Delivery Income; a day in progress says "so far"', async () => {
+  const { shop, product } = await makeShop('Delivery Cafe');
+  await order(shop.id, product.id, L(2026, 12, 7, 9, 0)); // takeaway $2.50
+  await order(shop.id, product.id, L(2026, 12, 7, 10, 0), { orderType: 'TABLE', items: [{ name: 'Mocha', price: 3, quantity: 1 }] });
+  await order(shop.id, product.id, L(2026, 12, 7, 11, 0), { orderType: 'DELIVERY', items: [{ name: 'Mocha', price: 3, quantity: 2 }] });
+  const r = await buildShopReport(db, shop.id, P.dailyPeriod({ y: 2026, m: 12, d: 7 }, L(2026, 12, 7, 12, 0)), L(2026, 12, 7, 12, 0));
+  const text = formatCaption(r);
+  for (const want of ['<b>Delivery Cafe</b> · <i>so far</i>', '<b>Orders:</b> 3', '<b>Product Sales:</b> $5.50', '<b>Delivery Income:</b> $6.00', '<b>TOTAL INCOME:</b> $11.50', '<b>NET PROFIT:</b> $11.50']) {
+    assert.ok(text.includes(want), `${want}\n---\n${text}`);
+  }
+});
+
+test('names are escaped, the caption fits Telegram, and the Excel file keeps every item', async () => {
   const { shop, product } = await makeShop('<Big> & Co');
   const items = Array.from({ length: 80 }, (_, i) => ({ name: `Drink <${i}> & a very long descriptive product name number ${i}`, price: 1 + i / 100, quantity: 1 + (i % 5) }));
   await order(shop.id, product.id, L(2026, 12, 7, 9, 0), { items });
-  const msgs = formatReport(await buildShopReport(db, shop.id, P.dailyPeriod({ y: 2026, m: 12, d: 7 })));
-  assert.ok(msgs.length >= 2, `split into ${msgs.length}`);
-  for (const m of msgs) assert.ok(m.length <= TELEGRAM_LIMIT);
-  const all = msgs.join('\n');
-  assert.ok(all.includes('&lt;Big&gt; &amp; Co'));
-  assert.ok(!/<(?!\/?(b|i)>)/.test(all), 'only <b>/<i> tags remain');
-  assert.ok(all.includes('…and 20 more'));
+  const r = await buildShopReport(db, shop.id, P.dailyPeriod({ y: 2026, m: 12, d: 7 }));
+  const text = formatCaption(r);
+  assert.ok(text.length <= CAPTION_LIMIT);
+  assert.ok(text.includes('<b>&lt;Big&gt; &amp; Co</b>'));
+  assert.ok(!/<(?!\/?(b|i)>)/.test(text), 'only <b>/<i> tags');
+  const book = readBook(buildReportWorkbook(r));
+  assert.equal(book.Items.length, 81, 'all 80 items in the file');
+  assert.ok(book.Items.some((x) => x[0] === 'Drink <7> & a very long descriptive product name number 7'), 'names kept as written');
 });
 
 test('a report never touches another shop', async () => {
@@ -222,7 +286,8 @@ test('a report never touches another shop', async () => {
   await order(b.shop.id, b.product.id, L(2026, 11, 3, 10, 0), { items: [{ name: 'Secret B item', price: 99, quantity: 1 }] });
   const r = await buildShopReport(db, a.shop.id, P.dailyPeriod({ y: 2026, m: 11, d: 3 }));
   assert.equal(r.sales.net, 2.5);
-  assert.ok(!formatReport(r).join('').includes('Secret B'));
+  assert.ok(!formatCaption(r).includes('Secret B'));
+  assert.ok(!JSON.stringify(readBook(buildReportWorkbook(r))).includes('Secret B'), 'nor in the Excel file');
 });
 
 // ================================================================= linking + bot commands
@@ -285,9 +350,20 @@ test('/report: only linked owner/admins, only their shops, only in private chat'
   const staff = await linkedAdmin(shop.id, 'STAFF');
 
   await S.handleTelegramUpdate(pm(owner.chatId, '/report yesterday'), { db, api: tg.api, now, log: quiet });
-  const msg = tg.sent.filter((s) => s.chat_id === owner.chatId).map((s) => s.text).join('\n');
-  assert.match(msg, /Daily report — Command Cafe/);
-  assert.match(msg, /Net income: <b>\$2\.50<\/b>/);
+  const toOwner0 = tg.sent.filter((s) => s.chat_id === owner.chatId);
+  assert.equal(toOwner0.length, 1, 'one file with the figures as its caption');
+  assert.equal(toOwner0[0].method, 'sendDocument');
+  assert.equal(toOwner0[0].fileName, 'Business_Report_2026-12-06.xlsx');
+  assert.match(toOwner0[0].text, /DAILY REPORT \(Sun 6 Dec 2026\)<\/b>\n<b>Command Cafe<\/b>/);
+  assert.ok(toOwner0[0].text.includes('<b>Product Sales:</b> $2.50'));
+  assert.equal(readBook(toOwner0[0].bytes!).Summary.find((x) => x[0] === 'TOTAL INCOME')?.[1], 2.5, 'the attached file is a real workbook');
+
+  // Telegram refuses the file: the figures still arrive as a message
+  const tgNoFiles = fakeTelegram({ refuseFiles: true });
+  await S.handleTelegramUpdate(pm(owner.chatId, '/report yesterday'), { db, api: tgNoFiles.api, now, log: quiet });
+  assert.equal(tgNoFiles.sent.length, 1);
+  assert.equal(tgNoFiles.sent[0].method, 'sendMessage');
+  assert.ok(tgNoFiles.sent[0].text.includes('<b>Product Sales:</b> $2.50'));
 
   const before = tg.sent.length;
   await S.handleTelegramUpdate(pm(staff.chatId, '/report'), { db, api: tg.api, now, log: quiet });
@@ -347,9 +423,10 @@ test('23:00 run: daily to every linked owner/admin, monthly on the last day, nev
   assert.equal(r1.sent, 2, 'owner: daily + monthly');
   assert.equal(r1.failed, 2, 'admin blocked the bot: daily + monthly failed');
   const toOwner = tg.sent.filter((s) => s.chat_id === owner.chatId).map((s) => s.text);
-  assert.ok(toOwner.some((t) => t.includes('Daily report — Schedule Cafe') && t.includes('Thu 31 Dec 2026') && t.includes('$2.50')));
-  assert.ok(toOwner.some((t) => t.includes('Monthly report — Schedule Cafe') && t.includes('December 2026') && t.includes('Net income: <b>$5.00</b>')));
-  assert.ok(toOwner.findIndex((t) => t.includes('Daily report')) < toOwner.findIndex((t) => t.includes('Monthly report')), 'daily first');
+  assert.ok(toOwner.some((t) => t.includes('<b>Schedule Cafe</b>') && t.includes('DAILY REPORT (Thu 31 Dec 2026)') && t.includes('<b>Product Sales:</b> $2.50')));
+  assert.ok(toOwner.some((t) => t.includes('<b>Schedule Cafe</b>') && t.includes('MONTHLY REPORT (December 2026)') && t.includes('<b>Product Sales:</b> $5.00')));
+  assert.ok(toOwner.findIndex((t) => t.includes('DAILY REPORT')) < toOwner.findIndex((t) => t.includes('MONTHLY REPORT')), 'daily first');
+  assert.deepEqual(tg.sent.filter((s) => s.chat_id === owner.chatId).map((s) => s.fileName), ['Business_Report_2026-12-31.xlsx', 'Business_Report_2026-12.xlsx']);
   for (const who of [staff, paused]) assert.equal(tg.sent.filter((s) => s.chat_id === who.chatId).length, 0);
   assert.equal(await db.telegramReportDelivery.count({ where: { shopId: shop.id, status: 'SENT' } }), 2);
   assert.equal(await db.telegramReportDelivery.count({ where: { shopId: shop.id, status: 'FAILED' } }), 2);
@@ -425,7 +502,7 @@ test('cron endpoint: CRON_SECRET required', async () => {
     assert.equal(body.businessDay, '2026-12-01');
     assert.equal(body.monthly, null);
     assert.equal(body.sent, 3);
-    assert.ok(tg.sent.some((s) => s.chat_id === '4242' && s.text.includes('Webhook Cafe') && s.text.includes('Net income: <b>$0.00</b> from 0 orders')));
+    assert.ok(tg.sent.some((s) => s.chat_id === '4242' && s.text.includes('Webhook Cafe') && s.text.includes('<b>Orders:</b> 0') && s.text.includes('<b>NET PROFIT:</b> $0.00')));
     const again = await (await GET(new Request('http://x/api/cron/telegram-reports?day=2026-12-01', { headers: auth }))).json();
     assert.equal(again.sent, 0);
     assert.equal(again.skipped, 3);

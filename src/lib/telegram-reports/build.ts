@@ -15,7 +15,11 @@ export type ShopReport = {
     paidInKhr: number; // completed orders the customer paid in riel
     cancelled: { orders: number; amount: number };
     open: { orders: number; amount: number }; // not completed and not cancelled yet (unpaid / in progress)
+    productSales: number; // completed dine-in / takeaway orders
+    deliveryIncome: number; // completed DELIVERY orders
   };
+  /** Every order in the period (all statuses), oldest first: the Excel "Orders" sheet. */
+  orders: { number: string; at: Date; type: string; table: string; payment: string; currency: string; status: string; items: string; total: number }[];
   previous: { label: string; net: number; completed: number };
   items: { name: string; qty: number; amount: number }[]; // completed orders only, most sold first
   itemsTotal: number;
@@ -47,9 +51,11 @@ export async function buildShopReport(db: Db, shopId: string, period: ReportPeri
     db.order.findMany({
       where: { shopId, createdAt: range },
       select: {
+        id: true, orderNumber: true, tableNumber: true,
         total: true, subtotal: true, discount: true, tax: true, status: true, isPaid: true, paymentMethod: true,
         orderType: true, currency: true, createdAt: true, items: { select: { name: true, price: true, quantity: true } },
       },
+      orderBy: { createdAt: 'asc' },
     }),
     db.order.aggregate({ where: { shopId, status: 'COMPLETED', createdAt: { gte: period.prev.start, lt: period.prev.end } }, _sum: { total: true }, _count: { _all: true } }),
     db.stockLog.findMany({ where: { shopId, timestamp: range }, select: { change: true, reason: true, ingredient: { select: { name: true, unit: true } } } }),
@@ -130,7 +136,20 @@ export async function buildShopReport(db: Db, shopId: string, period: ReportPeri
       paidInKhr: done.filter((o: any) => String(o.currency).toUpperCase() === 'KHR').length,
       cancelled: { orders: cancelled.length, amount: sum(cancelled, (o) => o.total) },
       open: { orders: open.length, amount: sum(open, (o) => o.total) },
+      productSales: sum(done.filter((o: any) => o.orderType !== 'DELIVERY'), (o) => o.total),
+      deliveryIncome: sum(done.filter((o: any) => o.orderType === 'DELIVERY'), (o) => o.total),
     },
+    orders: orders.map((o: any) => ({
+      number: o.orderNumber || String(o.id).slice(-6).toUpperCase(),
+      at: new Date(o.createdAt),
+      type: String(o.orderType || ''),
+      table: o.tableNumber || '',
+      payment: String(o.paymentMethod || ''),
+      currency: String(o.currency || 'USD'),
+      status: String(o.status || ''),
+      items: (o.items || []).map((i: any) => `${i.quantity}x ${i.name}`).join(', '),
+      total: round2(Number(o.total) || 0),
+    })),
     previous: { label: period.prev.label, net: round2(Number(prevAgg?._sum?.total) || 0), completed: prevAgg?._count?._all || 0 },
     items,
     itemsTotal: items.reduce((s, i) => s + i.qty, 0),

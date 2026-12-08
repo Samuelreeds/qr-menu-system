@@ -18,7 +18,7 @@ export type ReportPeriod = {
   end: Date; // exclusive
   title: string; // "Daily report", "Monthly report", "Report"
   label: string; // "Mon 7 Dec 2026"
-  window: string; // "6 Dec 23:00 → 7 Dec 23:00"
+  window: string; // "6 Dec 23:00 – 7 Dec 23:00" (ends at "now" while the period is in progress)
   key: string; // "2026-12-07" | "2026-12" | "2026-12-01_2026-12-05"
   partial: boolean; // period not finished yet (report "so far")
   prev: { start: Date; end: Date; label: string }; // the same-length period before, for comparison
@@ -70,7 +70,7 @@ const dayEnd = (x: LocalDate) => utcFromLocal(x.y, x.m, x.d, CLOSE_HOUR);
 function finish(p: Omit<ReportPeriod, 'window' | 'partial'>, now?: Date): ReportPeriod {
   const partial = !!now && now.getTime() < p.end.getTime();
   const end = partial ? new Date(Math.max(p.start.getTime(), now!.getTime())) : p.end;
-  return { ...p, end, partial, window: `${shortStamp(p.start)} → ${partial ? `now (${shortStamp(end)})` : shortStamp(p.end)}` };
+  return { ...p, end, partial, window: `${shortStamp(p.start)} – ${shortStamp(end)}` };
 }
 
 /** One business day. With `now`, a day still in progress ends at `now`. */

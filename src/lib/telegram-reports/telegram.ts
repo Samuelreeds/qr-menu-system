@@ -1,8 +1,12 @@
 // Minimal Telegram Bot API client. `fetch` and the base URL are injectable so tests use a fake Telegram.
 // The bot token is never logged or returned.
 
+export type SendResult = { ok: boolean; error?: string; blocked?: boolean };
+
 export type TelegramApi = {
-  sendMessage(chatId: string, text: string): Promise<{ ok: boolean; error?: string; blocked?: boolean }>;
+  sendMessage(chatId: string, text: string): Promise<SendResult>;
+  /** Sends a file with an HTML caption (max 1024 characters). */
+  sendDocument(chatId: string, fileName: string, bytes: Uint8Array, caption: string): Promise<SendResult>;
   getBotUsername(): Promise<string | null>;
 };
 
@@ -14,23 +18,35 @@ let cachedUsername: { token: string; name: string } | null = null;
 export function createTelegramApi(opts: { token: string; fetch?: typeof fetch; baseUrl?: string; username?: string }): TelegramApi {
   const f = opts.fetch || fetch;
   const base = (opts.baseUrl || 'https://api.telegram.org').replace(/\/$/, '');
-  const call = async (method: string, body: object) => {
-    const res = await f(`${base}/bot${opts.token}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const call = async (method: string, body: object | FormData) => {
+    const init = body instanceof FormData
+      ? { method: 'POST', body } // multipart: fetch sets the boundary header itself
+      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    const res = await f(`${base}/bot${opts.token}/${method}`, init);
     let data: any = null;
     try { data = await res.json(); } catch { /* non-JSON error page */ }
     return { status: res.status, data };
   };
+  const send = async (method: string, body: object | FormData): Promise<SendResult> => {
+    if (!opts.token) return { ok: false, error: 'Telegram bot is not configured.' };
+    try {
+      const r = await call(method, body);
+      if (r.data?.ok) return { ok: true };
+      const desc = String(r.data?.description || `HTTP ${r.status}`).slice(0, 200);
+      return { ok: false, error: desc, blocked: r.status === 403 };
+    } catch (e: any) {
+      return { ok: false, error: `Network error: ${String(e?.message || e).slice(0, 150)}` };
+    }
+  };
   return {
-    async sendMessage(chatId, text) {
-      if (!opts.token) return { ok: false, error: 'Telegram bot is not configured.' };
-      try {
-        const r = await call('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true });
-        if (r.data?.ok) return { ok: true };
-        const desc = String(r.data?.description || `HTTP ${r.status}`).slice(0, 200);
-        return { ok: false, error: desc, blocked: r.status === 403 };
-      } catch (e: any) {
-        return { ok: false, error: `Network error: ${String(e?.message || e).slice(0, 150)}` };
-      }
+    sendMessage: (chatId, text) => send('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true }),
+    sendDocument(chatId, fileName, bytes, caption) {
+      const form = new FormData();
+      form.append('chat_id', chatId);
+      form.append('caption', caption);
+      form.append('parse_mode', 'HTML');
+      form.append('document', new Blob([bytes as any], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), fileName);
+      return send('sendDocument', form);
     },
     async getBotUsername() {
       if (opts.username) return opts.username.replace(/^@/, '');
@@ -48,12 +64,3 @@ export function createTelegramApi(opts: { token: string; fetch?: typeof fetch; b
 
 /** The API for the configured reports bot (production). */
 export const defaultTelegramApi = () => createTelegramApi({ token: reportBotToken(), username: process.env.TELEGRAM_BOT_USERNAME || undefined });
-
-/** Sends several messages in order; stops at the first failure. */
-export async function sendAll(api: TelegramApi, chatId: string, messages: string[]) {
-  for (const m of messages) {
-    const r = await api.sendMessage(chatId, m);
-    if (!r.ok) return r;
-  }
-  return { ok: true as const };
-}

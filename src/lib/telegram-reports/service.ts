@@ -7,9 +7,11 @@
 import crypto from 'node:crypto';
 import { isDeviceAdminRole } from '../auth/shop-roles';
 import { buildShopReport } from './build';
-import { formatReport } from './format';
+import { buildReportWorkbook } from './excel';
+import { formatCaption, reportFileName } from './format';
+import type { ShopReport } from './build';
 import { dailyPeriod, isLastDayOfMonth, lastClosedBusinessDay, monthlyPeriod, parseReportArgs, REPORT_COMMAND_HELP, type LocalDate, type ReportPeriod } from './period';
-import { sendAll, type TelegramApi } from './telegram';
+import type { SendResult, TelegramApi } from './telegram';
 
 type Db = any;
 type Log = Pick<Console, 'log' | 'error'>;
@@ -64,10 +66,28 @@ export async function consumeLinkCode(db: Db, code: string, chat: Chat, now = ne
 
 // ---------------------------------------------------------------- sending one report
 
+type Prepared = { caption: string; fileName: string; file: Uint8Array | null };
+
+/** The message (owner's template) and the Excel file with the details. */
+export function prepareReport(report: ShopReport, log: Log = console): Prepared {
+  let file: Uint8Array | null = null;
+  try { file = buildReportWorkbook(report); } catch (e: any) { log.error(`Excel build failed for shop ${report.shop.id}: ${e?.message || e}`); }
+  return { caption: formatCaption(report), fileName: reportFileName(report), file };
+}
+
+/** Sends the Excel file with the template as its caption. If the file cannot be sent, the figures still go as a message. */
+export async function deliverReport(api: TelegramApi, chatId: string, p: Prepared): Promise<SendResult> {
+  if (p.file) {
+    const r = await api.sendDocument(chatId, p.fileName, p.file, p.caption);
+    if (r.ok || r.blocked) return r;
+  }
+  return api.sendMessage(chatId, p.caption);
+}
+
 /** Builds and sends one shop's report for a period to one chat. */
-export async function sendShopReport(deps: { db: Db; api: TelegramApi; now?: Date }, shopId: string, period: ReportPeriod, chatId: string) {
+export async function sendShopReport(deps: { db: Db; api: TelegramApi; now?: Date; log?: Log }, shopId: string, period: ReportPeriod, chatId: string) {
   const report = await buildShopReport(deps.db, shopId, period, deps.now || new Date());
-  return sendAll(deps.api, chatId, formatReport(report));
+  return deliverReport(deps.api, chatId, prepareReport(report, deps.log));
 }
 
 // ---------------------------------------------------------------- bot commands (webhook)
@@ -194,13 +214,13 @@ export async function runScheduledReports(deps: { db: Db; api: TelegramApi; now?
   const result: ScheduleResult = { businessDay: jobs[0].key, monthly: jobs[1]?.key || null, shops: byShop.size, sent: 0, skipped: 0, failed: 0, failures: [] };
   for (const [shopId, recipients] of byShop) {
     for (const period of jobs) {
-      let messages: string[] | null = null;
+      let prepared: Prepared | null = null;
       for (const rcp of recipients) {
         const key = { shopId, userId: rcp.userId, kind: period.kind, periodKey: period.key };
         try {
           if (!(await claim(deps.db, key, rcp.chatId))) { result.skipped++; continue; }
-          messages ??= formatReport(await buildShopReport(deps.db, shopId, period, now));
-          const r = await sendAll(deps.api, rcp.chatId, messages);
+          prepared ??= prepareReport(await buildShopReport(deps.db, shopId, period, now), log);
+          const r = await deliverReport(deps.api, rcp.chatId, prepared);
           await deps.db.telegramReportDelivery.update({ where: { shopId_userId_kind_periodKey: key }, data: r.ok ? { status: 'SENT', error: null } : { status: 'FAILED', error: r.error || 'failed' } });
           if (r.ok) result.sent++;
           else { result.failed++; result.failures.push({ ...key, kind: period.kind, error: r.error || 'failed' }); }
