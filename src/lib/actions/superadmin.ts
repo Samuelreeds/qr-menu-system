@@ -196,6 +196,28 @@ export async function superAdminDeleteProduct(formData: FormData): Promise<void>
   }
 }
 
+// Batch version of superAdminDeleteProduct: soft-deletes the given products in one statement.
+// Only products of `shopId` are touched, whatever ids are sent.
+export async function superAdminDeleteProducts(shopId: string, ids: string[]) {
+  if (!await verifySuperAdmin()) return { success: false, error: "Unauthorized" };
+
+  const uniqueIds = Array.from(new Set((Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string' && id)));
+  if (!shopId || uniqueIds.length === 0) return { success: false, error: "No products selected" };
+  if (uniqueIds.length > 500) return { success: false, error: "Delete at most 500 products at a time" };
+
+  try {
+    const res = await prisma.product.updateMany({
+      where: { id: { in: uniqueIds }, shopId, deletedAt: null },
+      data: { deletedAt: new Date(), isPopular: false },
+    });
+    revalidatePath(`/superadmin/shop/${shopId}`);
+    return { success: true, count: res.count };
+  } catch (error) {
+    console.error('Batch delete of products failed', error);
+    return { success: false, error: "Failed to delete the selected products" };
+  }
+}
+
 export async function listShopProductsForModeration(shopId: string, cursor?: string, take = 50) {
   if (!await verifySuperAdmin()) return null;
   

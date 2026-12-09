@@ -41,6 +41,7 @@ export {
   restoreShop,
   deleteUser,
   superAdminDeleteProduct,
+  superAdminDeleteProducts,
   listShopProductsForModeration,
   createPlan,
   updatePlan,

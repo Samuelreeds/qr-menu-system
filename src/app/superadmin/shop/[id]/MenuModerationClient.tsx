@@ -2,7 +2,7 @@
 
 import { useState, useMemo, startTransition, useRef, useEffect } from 'react';
 import { Store, Trash2, Loader2 } from 'lucide-react';
-import { superAdminDeleteProduct, listShopProductsForModeration } from '@/lib/actions';
+import { superAdminDeleteProduct, superAdminDeleteProducts, listShopProductsForModeration } from '@/lib/actions';
 
 const LazyImage = ({ src, alt, className, ...props }: React.ImgHTMLAttributes<HTMLImageElement>) => {
   const [loaded, setLoaded] = useState(false);
@@ -62,7 +62,51 @@ export default function MenuModerationClient({
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [page, setPage] = useState(1);
   const [sortParam, setSortParam] = useState('newest');
+  const [total, setTotal] = useState(totalProducts);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [isBatchDeleting, setIsBatchDeleting] = useState(false);
   const limit = 10;
+
+  const toggleOne = (id: string) => {
+    setSelected(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  // Removes products from the table, the count and the selection (used by single and batch delete).
+  const removeLocally = (ids: string[]) => {
+    const gone = new Set(ids);
+    setProducts(prev => prev.filter(p => !gone.has(p.id)));
+    setTotal(t => Math.max(0, t - ids.length));
+    setSelected(prev => new Set([...prev].filter(id => !gone.has(id))));
+  };
+
+  const handleBatchDelete = async () => {
+    const ids = [...selected];
+    if (ids.length === 0 || isBatchDeleting) return;
+    if (!confirm(`Delete ${ids.length} selected item${ids.length === 1 ? '' : 's'} from this shop's menu?`)) return;
+
+    const snapshot = products;
+    const totalBefore = total;
+    setIsBatchDeleting(true);
+    removeLocally(ids);
+    try {
+      const res = await superAdminDeleteProducts(shopId, ids);
+      if (!res?.success) {
+        setProducts(snapshot);
+        setTotal(totalBefore);
+        alert(res?.error || 'Failed to delete the selected products.');
+      }
+    } catch {
+      setProducts(snapshot);
+      setTotal(totalBefore);
+      alert('Failed to delete the selected products.');
+    } finally {
+      setIsBatchDeleting(false);
+    }
+  };
 
   const handleLoadMore = async () => {
     if (!nextCursor || isLoadingMore) return;
@@ -95,7 +139,20 @@ export default function MenuModerationClient({
   }, [products, sortParam]);
 
   const totalPages = Math.ceil(sortedProducts.length / limit);
-  const currentProducts = sortedProducts.slice((page - 1) * limit, page * limit);
+  // After deleting, the current page may no longer exist: show the last one instead.
+  const currentPage = Math.min(page, Math.max(1, totalPages));
+  const currentProducts = sortedProducts.slice((currentPage - 1) * limit, currentPage * limit);
+  const pageAllSelected = currentProducts.length > 0 && currentProducts.every(p => selected.has(p.id));
+  const pageSomeSelected = currentProducts.some(p => selected.has(p.id));
+
+  const togglePage = () => {
+    setSelected(prev => {
+      const next = new Set(prev);
+      if (pageAllSelected) currentProducts.forEach(p => next.delete(p.id));
+      else currentProducts.forEach(p => next.add(p.id));
+      return next;
+    });
+  };
 
   return (
     <section className={`bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden ${isDeleted ? 'opacity-50 pointer-events-none' : ''}`}>
@@ -103,7 +160,7 @@ export default function MenuModerationClient({
         <div className="flex items-center gap-2">
           <Store size={20} className="text-gray-400" />
           <h2 className="text-lg font-bold text-gray-900">Menu Moderation</h2>
-          <span className="bg-gray-100 text-gray-600 text-xs font-bold px-3 py-1 rounded-full">{totalProducts} Items</span>
+          <span className="bg-gray-100 text-gray-600 text-xs font-bold px-3 py-1 rounded-full">{total} Items</span>
         </div>
         
         <div className="flex items-center gap-2">
@@ -116,10 +173,46 @@ export default function MenuModerationClient({
         </div>
       </div>
       
+      {selected.size > 0 && (
+        <div className="px-6 py-3 bg-red-50/60 border-b border-red-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 text-sm">
+            <span className="font-bold text-gray-900">{selected.size} selected</span>
+            {selected.size < products.length && (
+              <button type="button" onClick={() => setSelected(new Set(products.map(p => p.id)))} className="text-xs font-bold text-blue-600 hover:underline">
+                Select all {products.length} loaded
+              </button>
+            )}
+            <button type="button" onClick={() => setSelected(new Set())} className="text-xs font-bold text-gray-500 hover:underline">
+              Clear
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={handleBatchDelete}
+            disabled={isBatchDeleting}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-red-600 text-white hover:bg-red-700 rounded-xl text-xs font-bold transition shadow-sm disabled:opacity-60"
+          >
+            {isBatchDeleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+            Delete selected ({selected.size})
+          </button>
+        </div>
+      )}
+
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-gray-50 text-xs font-bold text-gray-400 uppercase tracking-wider bg-gray-50/50">
+              <th className="p-5 w-10">
+                <input
+                  type="checkbox"
+                  aria-label="Select all on this page"
+                  checked={pageAllSelected}
+                  ref={(el) => { if (el) el.indeterminate = pageSomeSelected && !pageAllSelected; }}
+                  onChange={togglePage}
+                  disabled={currentProducts.length === 0}
+                  className="w-4 h-4 cursor-pointer accent-red-600"
+                />
+              </th>
               <th className="p-5">Product Image</th>
               <th className="p-5">Name</th>
               <th className="p-5">Category</th>
@@ -128,10 +221,19 @@ export default function MenuModerationClient({
           </thead>
           <tbody className="divide-y divide-gray-50">
             {currentProducts.length === 0 && (
-              <tr><td colSpan={4} className="p-8 text-center text-gray-400 font-medium">No items in this menu yet.</td></tr>
+              <tr><td colSpan={5} className="p-8 text-center text-gray-400 font-medium">No items in this menu yet.</td></tr>
             )}
             {currentProducts.map(product => (
-              <tr key={product.id} className="hover:bg-gray-50 transition-colors">
+              <tr key={product.id} className={`transition-colors ${selected.has(product.id) ? 'bg-red-50/40' : 'hover:bg-gray-50'}`}>
+                <td className="p-4 pl-5">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${product.name}`}
+                    checked={selected.has(product.id)}
+                    onChange={() => toggleOne(product.id)}
+                    className="w-4 h-4 cursor-pointer accent-red-600"
+                  />
+                </td>
                 <td className="p-4">
                   <div className="w-12 h-12 rounded-xl bg-gray-100 overflow-hidden relative">
                     <LazyImage src={product.image} className="w-full h-full object-cover" alt="" />
@@ -142,7 +244,7 @@ export default function MenuModerationClient({
                 <td className="p-4 text-right">
                   <form action={(fd: FormData) => {
                     startTransition(() => {
-                       setProducts(prev => prev.filter(p => p.id !== product.id));
+                       removeLocally([product.id]);
                     });
                     startTransition(async () => {
                       await superAdminDeleteProduct(fd);
@@ -164,19 +266,19 @@ export default function MenuModerationClient({
       {(totalPages > 1 || nextCursor) && (
         <div className="p-4 border-t border-gray-50 flex items-center justify-between bg-gray-50/50">
           <span className="text-xs text-gray-500 font-medium">
-            Showing {currentProducts.length > 0 ? (page - 1) * limit + 1 : 0}-{Math.min(page * limit, sortedProducts.length)} of {sortedProducts.length} loaded 
-            {totalProducts > sortedProducts.length ? ` (${totalProducts} total)` : ''}
+            Showing {currentProducts.length > 0 ? (currentPage - 1) * limit + 1 : 0}-{Math.min(currentPage * limit, sortedProducts.length)} of {sortedProducts.length} loaded 
+            {total > sortedProducts.length ? ` (${total} total)` : ''}
           </span>
           <div className="flex gap-2">
-            {page > 1 ? (
-              <button onClick={() => setPage(p => p - 1)} className="px-3 py-1.5 bg-white border border-gray-200 text-gray-700 text-xs font-bold rounded-lg hover:bg-gray-50 transition shadow-sm">
+            {currentPage > 1 ? (
+              <button onClick={() => setPage(currentPage - 1)} className="px-3 py-1.5 bg-white border border-gray-200 text-gray-700 text-xs font-bold rounded-lg hover:bg-gray-50 transition shadow-sm">
                 Previous
               </button>
             ) : (
               <button disabled className="px-3 py-1.5 bg-gray-50 border border-gray-100 text-gray-400 text-xs font-bold rounded-lg cursor-not-allowed">Previous</button>
             )}
-            {page < totalPages ? (
-              <button onClick={() => setPage(p => p + 1)} className="px-3 py-1.5 bg-white border border-gray-200 text-gray-700 text-xs font-bold rounded-lg hover:bg-gray-50 transition shadow-sm">
+            {currentPage < totalPages ? (
+              <button onClick={() => setPage(currentPage + 1)} className="px-3 py-1.5 bg-white border border-gray-200 text-gray-700 text-xs font-bold rounded-lg hover:bg-gray-50 transition shadow-sm">
                 Next
               </button>
             ) : (
