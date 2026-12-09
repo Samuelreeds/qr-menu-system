@@ -16,6 +16,7 @@ type PreviewSummary = {
   invalid: number;
   missing: string[];
   duplicates: string[];
+  variantRows?: number;
   importMode: ImportMode;
 };
 
@@ -172,7 +173,7 @@ export default function MenuImportClient({ shopId }: { shopId: string }) {
   return (
     <>
       {/* Toasts */}
-      <div className="fixed bottom-6 right-6 z-[100] flex flex-col gap-3 w-[calc(100%-3rem)] max-w-sm pointer-events-none">
+      <div className="fixed bottom-6 right-6 z-100 flex flex-col gap-3 w-[calc(100%-3rem)] max-w-sm pointer-events-none">
         {toasts.map((t) => (
           <div
             key={t.id}
@@ -280,6 +281,13 @@ export default function MenuImportClient({ shopId }: { shopId: string }) {
               <Stat value={preview.valid} label="Valid Rows" tone="green" />
               <Stat value={preview.invalid} label="Invalid Rows" tone="red" />
             </div>
+
+            {(preview.variantRows ?? 0) > 0 && (
+              <p className="flex items-center gap-2 text-xs font-medium text-blue-800 bg-blue-50/60 border border-blue-100 rounded-xl p-3">
+                <Info size={14} className="text-blue-500 shrink-0" />
+                {preview.variantRows} product(s) have variants (e.g. Hot / Iced / Frappe), each with its own price.
+              </p>
+            )}
 
             {preview.missing?.length > 0 && (
               <ReasonList tone="red" icon={<XCircle size={14} className="text-red-500" />} title="Missing Required Fields" items={preview.missing} />

@@ -81,8 +81,10 @@ export default async function SuperAdminShopDetail(props: {
 
   // CSV Template Data (with UTF-8 BOM to preserve Khmer/Chinese in Excel)
   const csvTemplate = "data:text/csv;charset=utf-8,%EF%BB%BF" + encodeURIComponent(
-    "Category Name,Product Name,Khmer Name,Chinese Name,Price,Discount,Preparation Time,Image URL,Popular,Description\n" +
-    "Hot Drinks,Latte,ឡាតេ,拿铁,3.50,0,5min,https://images.unsplash.com/photo-1546069901-ba9599a7e63c,TRUE,Delicious espresso with steamed milk"
+    "Category Name,Product Name,Khmer Name,Chinese Name,Price,Discount,Preparation Time,Image URL,Popular,Description,Variants\n" +
+    "Coffee,Latte,ឡាតេ,拿铁,3.50,0,5min,https://images.unsplash.com/photo-1546069901-ba9599a7e63c,TRUE,Delicious espresso with steamed milk,Hot:3.50|Iced:3.75|Frappe:4.25\n" +
+    "Coffee,Americano,អាមេរិកាណូ,美式咖啡,2.50,0,5min,,FALSE,Espresso with water,Hot|Iced:2.75\n" +
+    "Bakery,Croissant,,,2.00,0,3min,,FALSE,Butter croissant,"
   );
 
   return (
@@ -274,7 +276,13 @@ export default async function SuperAdminShopDetail(props: {
                      <span className="text-xs text-gray-600 font-medium bg-white px-3 py-1.5 rounded-lg border border-gray-200 border-dashed">Image URL</span>
                      <span className="text-xs text-gray-600 font-medium bg-white px-3 py-1.5 rounded-lg border border-gray-200 border-dashed">Popular</span>
                      <span className="text-xs text-gray-600 font-medium bg-white px-3 py-1.5 rounded-lg border border-gray-200 border-dashed">Description</span>
+                     <span className="text-xs text-blue-700 font-bold bg-blue-50 px-3 py-1.5 rounded-lg border border-blue-200 border-dashed">Variants</span>
                    </div>
+                   <p className="text-xs font-medium text-gray-500 mt-3 leading-relaxed">
+                     <span className="font-bold text-gray-700">Variants</span> lets one drink have several types, each with its own price, e.g.{' '}
+                     <code className="font-mono text-[11px] bg-gray-100 px-1.5 py-0.5 rounded">Hot:2.50|Iced:2.75|Frappe:3.25</code>.
+                     Separate types with <code className="font-mono text-[11px] bg-gray-100 px-1 rounded">|</code>. A type with no price (e.g. <code className="font-mono text-[11px] bg-gray-100 px-1 rounded">Hot</code>) uses the row&apos;s Price. Leave it empty for a single-price item.
+                   </p>
                  </div>
                </div>
             </div>

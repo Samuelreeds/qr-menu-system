@@ -7,6 +7,38 @@ import { revalidatePath } from 'next/cache';
 import { supabase, PRODUCT_PLACEHOLDER_IMAGE } from './_shared';
 import { verifySuperAdmin } from './auth';
 
+// Column 11 of the template, "Variants": options the customer chooses between, each with its own
+// price, e.g. "Hot:2.50|Iced:2.75|Frappe:3.25". Options are separated by | or ; and a name from
+// its price by : or =. An option without a price uses the row's Price.
+const VARIANTS_COLUMN = 10;
+
+function parseVariants(raw: string | undefined, basePrice: number) {
+  const text = (raw || '').trim();
+  if (!text) return { variants: [] as { name: string; price: number }[], error: null as string | null };
+
+  const variants: { name: string; price: number }[] = [];
+  for (const part of text.split(/[|;]/)) {
+    const piece = part.trim();
+    if (!piece) continue;
+    const sep = piece.search(/[:=]/);
+    const name = (sep === -1 ? piece : piece.slice(0, sep)).trim();
+    const priceText = sep === -1 ? '' : piece.slice(sep + 1).trim().replace(/^\$/, '');
+    if (!name) return { variants: [], error: `variant "${piece}" has no name` };
+    let price = basePrice;
+    if (priceText) {
+      price = parseFloat(priceText);
+      if (isNaN(price) || price < 0) return { variants: [], error: `variant "${name}" has an invalid price "${priceText}"` };
+    } else if (isNaN(basePrice)) {
+      return { variants: [], error: `variant "${name}" has no price and the row has no Price` };
+    }
+    if (variants.some((v) => v.name.toLowerCase() === name.toLowerCase())) {
+      return { variants: [], error: `variant "${name}" is listed twice` };
+    }
+    variants.push({ name, price });
+  }
+  return { variants, error: null };
+}
+
 export async function importMenuData(formData: FormData) {
   if (!await verifySuperAdmin()) return { success: false, error: "Unauthorized" };
   
@@ -77,6 +109,7 @@ export async function importMenuData(formData: FormData) {
     let validCount = 0;
     let invalidCount = 0;
     const missingFields: string[] = [];
+    let variantRows = 0;
     const duplicates: string[] = [];
     const seenProducts = new Set<string>();
 
@@ -99,9 +132,13 @@ export async function importMenuData(formData: FormData) {
       let isValid = true;
       const missing = [];
 
+      const { variants, error: variantError } = parseVariants(cols[VARIANTS_COLUMN], parseFloat(priceStr || ''));
+
       if (!categoryName) missing.push("Category Name");
       if (!productName) missing.push("Product Name");
-      if (!priceStr || isNaN(parseFloat(priceStr))) missing.push("Price");
+      // Price may be left blank when the row lists its variants with their own prices.
+      if ((!priceStr || isNaN(parseFloat(priceStr))) && variants.length === 0) missing.push("Price");
+      if (variantError) missing.push(`valid Variants (${variantError})`);
 
       if (missing.length > 0) {
         isValid = false;
@@ -112,6 +149,7 @@ export async function importMenuData(formData: FormData) {
 
       if (isValid) {
         validCount++;
+        if (variants.length > 0) variantRows++;
         const prodKey = `${categoryName}-${productName}`.toLowerCase();
         
         if (seenProducts.has(prodKey)) {
@@ -138,6 +176,7 @@ export async function importMenuData(formData: FormData) {
         invalid: invalidCount,
         missing: missingFields,
         duplicates: duplicates,
+        variantRows,
         importMode
       }
     };
@@ -198,13 +237,18 @@ export async function executeMenuImport(formData: FormData) {
       const cols = parseCSVRow(rows[i]);
       if (cols.length < 2 || (!cols[0] && !cols[1])) continue;
 
+      const basePrice = parseFloat(cols[4]);
+      const { variants, error: variantError } = parseVariants(cols[VARIANTS_COLUMN], basePrice);
       parsedItems.push({
         _row: i,
+        variants,
+        variantError,
         categoryName: cols[0]?.trim() || 'Uncategorized',
         productName: cols[1]?.trim() || 'Unnamed Product',
         nameKh: cols[2]?.trim() || null,
         nameZh: cols[3]?.trim() || null,
-        price: parseFloat(cols[4]) || 0,
+        // With variants and no Price, the product's base price is its cheapest variant.
+        price: !isNaN(basePrice) ? basePrice : variants.length > 0 ? Math.min(...variants.map((v) => v.price)) : NaN,
         discount: parseFloat(cols[5]) || 0,
         preparationTime: cols[6]?.trim() || '15min',
         imageUrl: cols[7]?.trim() || null,
@@ -232,9 +276,13 @@ export async function executeMenuImport(formData: FormData) {
     const done = processedUpTo >= totalRows;
 
     for (const item of batch) {
-       if (!item.categoryName || !item.productName || isNaN(item.price)) {
+       if (!item.categoryName || !item.productName || isNaN(item.price) || item.variantError) {
           failedCount++;
-          if (failDetails.length < 5) failDetails.push(`Row ${item._row + 1}: Missing fields for ${item.productName || 'unknown product'}`);
+          if (failDetails.length < 5) {
+            failDetails.push(item.variantError
+              ? `Row ${item._row + 1}: ${item.productName} – ${item.variantError}`
+              : `Row ${item._row + 1}: Missing fields for ${item.productName || 'unknown product'}`);
+          }
           continue;
        }
 
@@ -278,7 +326,7 @@ export async function executeMenuImport(formData: FormData) {
                 isPopular: item.isPopular,
                 shopId: shopId,
                 variants: {
-                  create: [{ name: 'Default', price: item.price }]
+                  create: item.variants.length > 0 ? item.variants : [{ name: 'Default', price: item.price }]
                 }
              }
           });
