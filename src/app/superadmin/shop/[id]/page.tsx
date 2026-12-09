@@ -1,13 +1,14 @@
 import { prisma } from '@/lib/prisma';
 import { notFound, redirect } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, ExternalLink, Power, PowerOff, RefreshCw, Upload, Download, AlertTriangle, FileText, ArrowRight, CheckCircle2, XCircle, Info, Trash2 } from 'lucide-react';
-import { updateShopPlan, toggleShopStatus, softDeleteShop, restoreShop, updateShopLimits, importMenuData, executeMenuImport, verifySuperAdmin, deleteShop } from '@/lib/actions';
+import { ArrowLeft, ExternalLink, Power, PowerOff, RefreshCw, Upload, Download, AlertTriangle, CheckCircle2, Trash2 } from 'lucide-react';
+import { updateShopPlan, toggleShopStatus, softDeleteShop, restoreShop, updateShopLimits, verifySuperAdmin, deleteShop } from '@/lib/actions';
 import { getPlanDefaultLimits } from '@/lib/shop-guard';
 import { getPlanCatalog, matchPlanId } from '@/lib/plans';
 import SuperAdminTelegramToggle from '@/components/SuperAdminTelegramToggle';
 import { getServerSession } from 'next-auth';
 import MenuModerationClient from './MenuModerationClient';
+import MenuImportClient from './MenuImportClient';
 
 export default async function SuperAdminShopDetail(props: { 
   params: Promise<{ id: string }>;
@@ -35,8 +36,6 @@ export default async function SuperAdminShopDetail(props: {
   }
 
   const { id } = await props.params;
-  const searchParams = await props.searchParams;
-  const msg = searchParams?.msg;
 
   const limit = 50;
 
@@ -247,231 +246,9 @@ export default async function SuperAdminShopDetail(props: {
             </div>
           </div>
 
-          {msg === 'import_done' && searchParams?.result && (() => {
-             try {
-               const summary = JSON.parse(decodeURIComponent(searchParams.result as string));
-               return (
-                 <div className="mb-8 border border-green-200 rounded-2xl overflow-hidden shadow-sm bg-white">
-                   <div className="bg-green-50 px-6 py-4 border-b border-green-200 flex items-center gap-3">
-                     <CheckCircle2 size={20} className="text-green-600" />
-                     <h3 className="text-base font-bold text-green-900">Import Completed Successfully</h3>
-                   </div>
-                   <div className="p-6 space-y-6">
-                      <div className="grid grid-cols-3 gap-4">
-                        <div className="p-4 bg-green-50/50 border border-green-100 rounded-2xl text-center">
-                          <p className="text-2xl font-extrabold text-green-700">{summary.imported}</p>
-                          <p className="text-xs font-bold text-green-600 uppercase tracking-wider mt-1">Imported</p>
-                        </div>
-                        <div className="p-4 bg-amber-50/50 border border-amber-100 rounded-2xl text-center">
-                          <p className="text-2xl font-extrabold text-amber-700">{summary.skipped}</p>
-                          <p className="text-xs font-bold text-amber-600 uppercase tracking-wider mt-1">Skipped</p>
-                        </div>
-                        <div className="p-4 bg-red-50/50 border border-red-100 rounded-2xl text-center">
-                          <p className="text-2xl font-extrabold text-red-700">{summary.failed}</p>
-                          <p className="text-xs font-bold text-red-600 uppercase tracking-wider mt-1">Failed</p>
-                        </div>
-                      </div>
-                      
-                      {summary.skipReasons && summary.skipReasons.length > 0 && (
-                        <div>
-                          <h4 className="text-xs font-bold text-amber-800 uppercase tracking-wider mb-2 flex items-center gap-2"><Info size={14} className="text-amber-500" /> Skipped Details</h4>
-                          <ul className="text-xs font-medium text-amber-700 space-y-1.5 list-disc list-inside bg-amber-50/30 p-4 rounded-xl border border-amber-100/50">
-                            {summary.skipReasons.map((r: string, i: number) => <li key={i}>{r}</li>)}
-                          </ul>
-                        </div>
-                      )}
+          <MenuImportClient shopId={shop.id} />
 
-                      {summary.failReasons && summary.failReasons.length > 0 && (
-                        <div>
-                          <h4 className="text-xs font-bold text-red-800 uppercase tracking-wider mb-2 flex items-center gap-2"><XCircle size={14} className="text-red-500" /> Failure Details</h4>
-                          <ul className="text-xs font-medium text-red-700 space-y-1.5 list-disc list-inside bg-red-50/30 p-4 rounded-xl border border-red-100/50">
-                            {summary.failReasons.map((r: string, i: number) => <li key={i}>{r}</li>)}
-                          </ul>
-                        </div>
-                      )}
-                      
-                      <div className="pt-2 flex justify-end">
-                        <Link href={`/superadmin/shop/${shop.id}`} scroll={false} className="px-6 py-2.5 bg-gray-900 text-white text-sm font-bold rounded-xl hover:bg-gray-800 transition">Return to Shop</Link>
-                      </div>
-                   </div>
-                 </div>
-               );
-             } catch(e) {
-               return (
-                 <div className="mb-8 flex items-center gap-3 p-4 bg-green-50 border border-green-200 text-green-800 text-sm font-bold rounded-2xl">
-                   <CheckCircle2 size={20} className="text-green-600" />
-                   Import completed successfully!
-                 </div>
-               );
-             }
-          })()}
-
-          {msg === 'import_done' && !searchParams?.result && (
-             <div className="mb-8 flex items-center gap-3 p-4 bg-green-50 border border-green-200 text-green-800 text-sm font-bold rounded-2xl">
-               <CheckCircle2 size={20} className="text-green-600" />
-               Import completed successfully!
-             </div>
-          )}
-          
-          {msg === 'import_error' && (
-            <div className="mb-8 flex items-start gap-3 p-4 bg-red-50 border border-red-200 text-red-800 text-sm font-bold rounded-2xl">
-              <XCircle size={20} className="text-red-600 shrink-0" />
-              <div>
-                <span className="block mb-0.5">Import Failed</span>
-                <span className="font-medium text-red-700 text-xs">{searchParams?.err || "Please provide a valid Excel or CSV file."}</span>
-              </div>
-            </div>
-          )}
-
-          {searchParams?.preview ? (
-            <div className="border border-gray-200 rounded-2xl overflow-hidden shadow-sm bg-white">
-               <div className="bg-gray-50 px-6 py-4 border-b border-gray-200 flex items-center justify-between">
-                 <h3 className="text-base font-bold text-gray-900">Preview Summary</h3>
-                 <span className="text-xs font-bold bg-blue-100 text-blue-700 px-3 py-1 rounded-full uppercase tracking-wide">Step 2 of 2</span>
-               </div>
-               <div className="p-6 space-y-6">
-                  {(() => {
-                     try {
-                        const summary = JSON.parse(decodeURIComponent(searchParams.preview as string));
-                        return (
-                          <>
-                            <div className="grid grid-cols-3 gap-4">
-                              <div className="p-4 bg-gray-50 border border-gray-200 rounded-2xl text-center">
-                                <p className="text-2xl font-extrabold text-gray-900">{summary.total}</p>
-                                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mt-1">Total Rows</p>
-                              </div>
-                              <div className="p-4 bg-green-50 border border-green-200 rounded-2xl text-center">
-                                <p className="text-2xl font-extrabold text-green-700">{summary.valid}</p>
-                                <p className="text-xs font-bold text-green-600 uppercase tracking-wider mt-1">Valid Rows</p>
-                              </div>
-                              <div className="p-4 bg-red-50 border border-red-200 rounded-2xl text-center">
-                                <p className="text-2xl font-extrabold text-red-700">{summary.invalid}</p>
-                                <p className="text-xs font-bold text-red-600 uppercase tracking-wider mt-1">Invalid Rows</p>
-                              </div>
-                            </div>
-
-                            {summary.missing && summary.missing.length > 0 && (
-                              <div>
-                                <h4 className="text-xs font-bold text-red-800 uppercase tracking-wider mb-2 flex items-center gap-2"><XCircle size={14} className="text-red-500" /> Missing Required Fields</h4>
-                                <ul className="text-xs font-medium text-red-700 space-y-1.5 list-disc list-inside bg-red-50/50 p-4 rounded-xl border border-red-100">
-                                  {summary.missing.map((m: string, i: number) => <li key={i}>{m}</li>)}
-                                </ul>
-                              </div>
-                            )}
-
-                            {summary.duplicates && summary.duplicates.length > 0 && (
-                              <div>
-                                <h4 className={`text-xs font-bold uppercase tracking-wider mb-2 flex items-center gap-2 ${summary.importMode === 'skip' ? 'text-amber-800' : 'text-blue-800'}`}>
-                                  {summary.importMode === 'skip' ? <><Info size={14} className="text-amber-500" /> Duplicates (Will be skipped)</> : <><Info size={14} className="text-blue-500" /> Duplicates (Will be created)</>}
-                                </h4>
-                                <ul className={`text-xs font-medium space-y-1.5 list-disc list-inside p-4 rounded-xl border ${summary.importMode === 'skip' ? 'text-amber-700 bg-amber-50/50 border-amber-100' : 'text-blue-700 bg-blue-50/50 border-blue-100'}`}>
-                                  {summary.duplicates.map((d: string, i: number) => <li key={i}>{d}</li>)}
-                                </ul>
-                              </div>
-                            )}
-
-                            <div className="flex flex-col sm:flex-row items-center justify-end gap-3 pt-6 border-t border-gray-100">
-                               <Link href={`/superadmin/shop/${shop.id}`} scroll={false} className="w-full sm:w-auto px-6 py-3 bg-white border border-gray-200 text-gray-700 text-sm font-bold rounded-xl hover:bg-gray-50 transition text-center shadow-sm">Cancel</Link>
-                               
-                               <form action={async (fd: FormData) => {
-                                  'use server';
-                                  const res = await executeMenuImport(fd);
-                                  if (res.success && res.summary) {
-                                    const resultStr = encodeURIComponent(JSON.stringify(res.summary));
-                                    redirect(`/superadmin/shop/${shop.id}?msg=import_done&result=${resultStr}`);
-                                  } else if (res.success) {
-                                    redirect(`/superadmin/shop/${shop.id}?msg=import_done`);
-                                  } else {
-                                    redirect(`/superadmin/shop/${shop.id}?msg=import_error&err=${encodeURIComponent(res.error || '')}`);
-                                  }
-                               }} className="w-full sm:w-auto">
-                                  <input type="hidden" name="shopId" value={shop.id} />
-                                  <input type="hidden" name="importMode" value={summary.importMode || 'skip'} />
-                                  <button type="submit" className="w-full sm:w-auto px-8 py-3 bg-blue-600 text-white text-sm font-bold rounded-xl hover:bg-blue-700 transition shadow-sm flex items-center justify-center gap-2">
-                                     <CheckCircle2 size={18} /> Confirm & Import
-                                  </button>
-                               </form>
-                            </div>
-                          </>
-                        );
-                     } catch(e) {
-                        return <p className="text-sm font-bold text-red-500">Failed to load preview. Please try again.</p>;
-                     }
-                  })()}
-               </div>
-            </div>
-          ) : (
-            msg !== 'import_done' && (
-              <form action={async (fd: FormData) => {
-                'use server';
-                const res = await importMenuData(fd);
-                if (res.success && res.previewSummary) {
-                  const summaryStr = encodeURIComponent(JSON.stringify(res.previewSummary));
-                  redirect(`/superadmin/shop/${shop.id}?preview=${summaryStr}`);
-                } else {
-                  redirect(`/superadmin/shop/${shop.id}?msg=import_error&err=${encodeURIComponent(res.error || '')}`);
-                }
-              }} className="space-y-8">
-                <input type="hidden" name="shopId" value={shop.id} />
-                
-                <div className="space-y-3">
-                  <h3 className="text-sm font-bold text-gray-900">1. Select CSV File</h3>
-                  <div className="border-2 border-dashed border-gray-200 rounded-2xl p-8 hover:bg-gray-50 hover:border-blue-300 transition-colors flex flex-col items-center justify-center text-center relative group">
-                    <div className="p-4 bg-white shadow-sm border border-gray-100 rounded-full mb-3 group-hover:scale-105 transition-transform duration-200">
-                      <FileText size={28} className="text-blue-500" />
-                    </div>
-                    <span className="text-sm font-bold text-gray-900">Upload your data file</span>
-                    <p className="text-xs font-medium text-gray-500 mt-1 mb-2">.csv format only</p>
-                    <p className="text-[10px] font-bold text-amber-600 mb-4 bg-amber-50 px-2.5 py-1 rounded-md border border-amber-100">Save as "CSV UTF-8" in Excel to preserve Khmer/Chinese</p>
-                    
-                    <input 
-                      type="file" 
-                      name="excelFile" 
-                      accept=".csv" 
-                      required
-                      className="block w-full max-w-xs text-sm text-gray-500
-                      file:mr-4 file:py-2.5 file:px-5
-                      file:rounded-xl file:border-0
-                      file:text-xs file:font-bold
-                      file:bg-blue-50 file:text-blue-700
-                      hover:file:bg-blue-100 cursor-pointer mx-auto transition-colors"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-3">
-                  <h3 className="text-sm font-bold text-gray-900">2. Import Strategy</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <label className="flex items-start gap-4 p-5 border border-gray-200 rounded-2xl cursor-pointer hover:border-blue-400 hover:bg-blue-50/30 transition-colors [&:has(:checked)]:border-blue-500 [&:has(:checked)]:bg-blue-50/50 shadow-sm">
-                      <input type="radio" name="importMode" value="skip" defaultChecked className="mt-1 w-4 h-4 text-blue-600 border-gray-300 focus:ring-blue-500 cursor-pointer" />
-                      <div>
-                        <span className="block text-sm font-bold text-gray-900">Skip Duplicates</span>
-                        <span className="block text-xs font-medium text-gray-500 mt-1 leading-relaxed">Products with the exact same name inside the same category will be ignored. Safe option.</span>
-                      </div>
-                    </label>
-                    <label className="flex items-start gap-4 p-5 border border-gray-200 rounded-2xl cursor-pointer hover:border-blue-400 hover:bg-blue-50/30 transition-colors [&:has(:checked)]:border-blue-500 [&:has(:checked)]:bg-blue-50/50 shadow-sm">
-                      <input type="radio" name="importMode" value="create_only" className="mt-1 w-4 h-4 text-blue-600 border-gray-300 focus:ring-blue-500 cursor-pointer" />
-                      <div>
-                        <span className="block text-sm font-bold text-gray-900">Create All</span>
-                        <span className="block text-xs font-medium text-gray-500 mt-1 leading-relaxed">Every row will be created as a completely new product. Duplicates may occur.</span>
-                      </div>
-                    </label>
-                  </div>
-                </div>
-
-                <div className="pt-2">
-                  <button 
-                    type="submit" 
-                    className="w-full sm:w-auto px-8 py-3.5 bg-gray-900 text-white text-sm font-bold rounded-xl hover:bg-gray-800 transition shadow-sm flex items-center justify-center gap-2"
-                  >
-                    Upload & Preview <ArrowRight size={16} />
-                  </button>
-                </div>
-              </form>
-            )
-          )}
-
-          {!searchParams?.preview && msg !== 'import_done' && (
+          {(
             <div className="mt-10 pt-8 border-t border-gray-100">
                <h3 className="text-sm font-bold text-gray-900 mb-5">Template Formatting Rules</h3>
                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">

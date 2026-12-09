@@ -3,6 +3,7 @@
 'use server'
 
 import { prisma } from '@/lib/prisma';
+import { revalidatePath } from 'next/cache';
 import { supabase, PRODUCT_PLACEHOLDER_IMAGE } from './_shared';
 import { verifySuperAdmin } from './auth';
 
@@ -29,12 +30,15 @@ export async function importMenuData(formData: FormData) {
     const arrayBuffer = await file.arrayBuffer();
     const text = Buffer.from(arrayBuffer).toString('utf8').replace(/^\uFEFF/, '');
     
-    try {
-      await supabase.storage.from('uploads').upload(`imports/${shopId}.txt`, Buffer.from(text, 'utf8'), {
-        contentType: 'text/plain;charset=UTF-8',
-        upsert: true
-      });
-    } catch (e) {}
+    // The confirm step reads the file back from storage, so a failed upload must stop here.
+    const { error: uploadError } = await supabase.storage.from('uploads').upload(`imports/${shopId}.txt`, Buffer.from(text, 'utf8'), {
+      contentType: 'text/plain;charset=UTF-8',
+      upsert: true
+    });
+    if (uploadError) {
+      console.error('Menu import: could not store the uploaded file', uploadError);
+      return { success: false, error: "Could not store the uploaded file. Please try again." };
+    }
 
     const rows = text.split(/\r?\n/).filter(row => row.trim().length > 0);
 
@@ -142,11 +146,16 @@ export async function importMenuData(formData: FormData) {
   }
 }
 
+// Imports the stored CSV. With `offset` and `limit` it imports only that slice of rows, so the
+// page can call it batch by batch and show progress; the stored file is removed after the last batch.
 export async function executeMenuImport(formData: FormData) {
   if (!await verifySuperAdmin()) return { success: false, error: "Unauthorized" };
   
   const shopId = formData.get('shopId') as string;
   const importMode = formData.get('importMode') as string || 'skip';
+  const offset = Math.max(0, parseInt(String(formData.get('offset') ?? '0'), 10) || 0);
+  const limitRaw = parseInt(String(formData.get('limit') ?? ''), 10);
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 200) : Infinity;
   
   if (!shopId) return { success: false, error: "Shop ID is required." };
 
@@ -217,7 +226,12 @@ export async function executeMenuImport(formData: FormData) {
     const skipDetails: string[] = [];
     const failDetails: string[] = [];
 
-    for (const item of parsedItems) {
+    const totalRows = parsedItems.length;
+    const batch = parsedItems.slice(offset, limit === Infinity ? undefined : offset + limit);
+    const processedUpTo = offset + batch.length;
+    const done = processedUpTo >= totalRows;
+
+    for (const item of batch) {
        if (!item.categoryName || !item.productName || isNaN(item.price)) {
           failedCount++;
           if (failDetails.length < 5) failDetails.push(`Row ${item._row + 1}: Missing fields for ${item.productName || 'unknown product'}`);
@@ -248,6 +262,7 @@ export async function executeMenuImport(formData: FormData) {
           skippedCount++;
           if (skipDetails.length < 5) skipDetails.push(`Duplicate skipped: ${item.productName} in ${item.categoryName}`);
        } else {
+          try {
           await prisma.product.create({
              data: {
                 name: item.productName,
@@ -269,13 +284,27 @@ export async function executeMenuImport(formData: FormData) {
           });
           existingProductKeys.add(prodKey);
           importedCount++;
+          } catch (rowError) {
+            console.error(`Menu import: row ${item._row + 1} failed`, rowError);
+            failedCount++;
+            if (failDetails.length < 5) failDetails.push(`Row ${item._row + 1}: Could not save ${item.productName}`);
+          }
        }
     }
 
-    await supabase.storage.from('uploads').remove([`imports/${shopId}.txt`]);
+    if (done) {
+      await supabase.storage.from('uploads').remove([`imports/${shopId}.txt`]);
+      const shop = await prisma.shop.findUnique({ where: { id: shopId }, select: { slug: true } });
+      revalidatePath(`/superadmin/shop/${shopId}`);
+      revalidatePath('/admin');
+      if (shop?.slug) revalidatePath(`/${shop.slug}`);
+    }
 
     return { 
        success: true,
+       totalRows,
+       processed: processedUpTo,
+       done,
        summary: {
           imported: importedCount,
           skipped: skippedCount,
@@ -284,7 +313,8 @@ export async function executeMenuImport(formData: FormData) {
           failReasons: failDetails
        }
     };
-  } catch (error: any) {
+  } catch (error) {
+    console.error('Menu import failed', error);
     return { success: false, error: "Failed to process import into database." };
   }
 }
