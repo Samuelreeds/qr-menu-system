@@ -12,7 +12,7 @@
 // - The response never contains password hashes, reset tokens, other staff, or orders.
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { verifyCredentials } from '@/lib/auth/verify-credentials';
+import { verifyCredentials, AuthServiceUnavailable } from '@/lib/auth/verify-credentials';
 import { isDeviceAdminRole } from '@/lib/auth/shop-roles';
 import { issueDeviceToken } from '@/lib/desktop-sync/device-auth';
 
@@ -52,7 +52,7 @@ async function handleBootstrap(req: Request) {
     user = await verifyCredentials(email, password);
   } catch (err: any) {
     // Never leak internal/DB errors; only auth messages from verifyCredentials reach the client
-    if (String(err?.name || '').startsWith('PrismaClient')) {
+    if (err instanceof AuthServiceUnavailable || String(err?.name || '').startsWith('PrismaClient')) {
       console.error('Desktop bootstrap DB error:', err);
       return json({ success: false, error: 'Scandine cloud is temporarily unavailable. Please try again.' }, 503);
     }
