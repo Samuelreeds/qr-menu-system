@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { getShopTables, createTable, toggleTableStatus, updateTable, deleteTable } from "@/lib/table-actions";
 import { Copy, QrCode, Edit2, Trash2, Check, X, Download, MoreHorizontal, Power, PowerOff, Search, Loader2 } from "lucide-react";
+import GateOrderingCard from "./GateOrderingCard";
 
 interface TableItem {
   id: string;
@@ -183,6 +184,8 @@ export default function TableManager({ shopId, shopSlug }: { shopId: string; sho
         <h2 className="text-2xl font-bold text-gray-900 mb-1 tracking-tight">Tables & QR Codes</h2>
         <p className="text-sm text-gray-500 font-medium">Create tables and generate QR access for each one.</p>
       </div>
+
+      <GateOrderingCard shopSlug={shopSlug} />
 
       {/* TOOLBAR: SEARCH & ADD */}
       <div className="flex flex-col lg:flex-row gap-4 mb-8">

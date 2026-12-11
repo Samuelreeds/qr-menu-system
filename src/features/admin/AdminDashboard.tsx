@@ -38,6 +38,7 @@ import { useShift } from '@/context/ShiftContext';
 
 // Components & Tabs
 import AdminToast from './components/AdminToast';
+import GateOrderWatcher from './components/GateOrderWatcher';
 import PendingDeleteToast from './components/PendingDeleteToast';
 import DeleteConfirmationModal from './components/DeleteConfirmationModal';
 import UnsavedChangesModal from './components/UnsavedChangesModal';
@@ -652,13 +653,14 @@ export default function AdminDashboard({ shopId, categories, products: initialPr
       {receiptToPrint && (
         <>
           <style>{`@media print { @page { margin: 0; size: 80mm auto; } html, body { background: white !important; height: auto !important; min-height: 0 !important; } .min-h-screen, .h-screen, .h-full, .min-h-[100dvh], .h-[100dvh] { min-height: 0 !important; height: auto !important; } aside, header, nav, main, .md\\:hidden, .lg\\:hidden { display: none !important; } #dashboard-receipt-print-area { display: block !important; position: absolute !important; top: 0 !important; left: 0 !important; width: 80mm !important; margin: 0 !important; padding: 0 !important; } }`}</style>
-          <div id="dashboard-receipt-print-area" className="hidden print:block bg-white z-[99999]"><PosReceipt order={receiptToPrint} shopName={settings?.name || "Shop"} /></div>
+          <div id="dashboard-receipt-print-area" className="hidden print:block bg-white z-[99999]"><PosReceipt order={receiptToPrint} shopName={settings?.name || "Shop"} logoUrl={settings?.logo} /></div>
         </>
       )}
 
       <PendingDeleteToast pendingDelete={pendingDelete} onUndo={clearPendingDelete} />
       
       <AdminToast show={toast.show} message={toast.message} type={toast.type} />
+      <GateOrderWatcher onOpenOrders={() => setActiveTab('orders')} />
 
       <div className="lg:hidden fixed top-0 left-0 w-full bg-white z-20 px-4 py-3 flex items-center justify-between gap-4 border-b border-gray-100 shadow-sm print:hidden">
         <div className="flex items-center gap-3 min-w-0 overflow-hidden"><button ref={mobileMenuBtnRef} onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} className="p-2 bg-gray-50 rounded-xl active:scale-95 transition-transform shrink-0"><Menu size={22} className="text-gray-700" /></button><h1 className="font-bold text-lg tracking-tight text-gray-900 truncate font-sans">{settingsState.getShopNamePreview() || 'AdminPanel'}</h1></div>

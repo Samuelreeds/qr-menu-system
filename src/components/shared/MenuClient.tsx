@@ -8,8 +8,10 @@ import FoodCard from '@/components/shared/FoodCard';
 import ShopInfoModal from '@/components/shared/ShopInfoModal';
 import CartFloat from '@/components/ui/CartFloat'; 
 import { useLanguage } from '@/context/LanguageContext'; 
-import { Menu, X, Star, Bell, Loader2, CheckCircle, QrCode } from 'lucide-react';
+import { Menu, X, Star, Bell, Loader2, CheckCircle, QrCode, Minus, Plus } from 'lucide-react';
 import { requestStaffAssistance } from "@/lib/staff-actions";
+import GateOrderPanel from '@/components/shared/gate/GateOrderPanel';
+import { useGateCart } from '@/components/shared/gate/useGateCart';
 
 const PLACEHOLDER_IMAGE = 'data:image/svg+xml;charset=utf-8,%3Csvg xmlns%3D"http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg" width%3D"400" height%3D"400" viewBox%3D"0 0 400 400"%3E%3Crect width%3D"400" height%3D"400" fill%3D"%23f3f4f6"%2F%3E%3Ctext x%3D"50%25" y%3D"50%25" dominant-baseline%3D"middle" text-anchor%3D"middle" font-family%3D"sans-serif" font-size%3D"48" font-weight%3D"bold" fill%3D"%239ca3af"%3EN%2FA%3C%2Ftext%3E%3C%2Fsvg%3E';
 const getValidImage = (img?: string | null) => (!img || img === 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c') ? PLACEHOLDER_IMAGE : img;
@@ -81,6 +83,8 @@ interface MenuClientProps {
   tableContext?: { isValid: boolean; tableId: string | null; tableLabel: string | null; };
   shopId?: string;
   shopSlug?: string;
+  /** Set on the gate page (/{slug}/gate): customers can build an order and send it. */
+  gateOrdering?: { slug: string } | null;
 }
 
 const BannerImage = ({ b, i, currentBanner }: { b: Banner; i: number; currentBanner: number }) => {
@@ -110,7 +114,7 @@ const BannerImage = ({ b, i, currentBanner }: { b: Banner; i: number; currentBan
 
 export default function MenuClient({ 
   initialProducts: rawProducts, categories, shopSettings, banners = [], multiLanguageEnabled = false,
-  featCampaign = false, isStaffCallActive = false, tableContext, shopId, shopSlug
+  featCampaign = false, isStaffCallActive = false, tableContext, shopId, shopSlug, gateOrdering = null
 }: MenuClientProps) {
   
   const initialProducts = useMemo(() => {
@@ -136,6 +140,8 @@ export default function MenuClient({
   const [isQrPaymentOpen, setIsQrPaymentOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState<Product | null>(null);
   const [selectedVariantIndex, setSelectedVariantIndex] = useState<number>(0);
+  const [addQty, setAddQty] = useState(1);
+  const gateCart = useGateCart(gateOrdering?.slug || '');
   const [currentBanner, setCurrentBanner] = useState(0);
   
   const [callState, setCallState] = useState<'IDLE' | 'CONFIRM' | 'LOADING' | 'SUCCESS' | 'ERROR'>('IDLE');
@@ -269,6 +275,19 @@ export default function MenuClient({
     
     setSelectedVariantIndex(defaultVariantIndex);
     setSelectedImgLoaded(false);
+    setAddQty(1);
+  };
+
+  const addSelectedToOrder = () => {
+    if (!selectedItem || selectedItem.isSoldOut) return;
+    gateCart.add({
+      productId: selectedItem.id,
+      variant: hasVariants ? selectedItem.variants![selectedVariantIndex]?.name ?? null : null,
+      name: selectedItem.name,
+      unitPrice: Math.round(activeDiscPrice * 100) / 100,
+      qty: addQty,
+    });
+    setSelectedItem(null);
   };
 
   const themeColor = shopSettings?.themeColor || '#5CB85C'; 
@@ -648,6 +667,23 @@ export default function MenuClient({
                     )}
                   </div>
                 </div>
+
+                {gateOrdering && (
+                  selectedItem.isSoldOut ? (
+                    <p className="mt-5 text-center text-sm font-bold text-red-600 bg-red-50 rounded-2xl py-3">Sold out</p>
+                  ) : (
+                    <div className="mt-5 flex items-center gap-3">
+                      <div className="flex items-center gap-2 bg-gray-100 rounded-full p-1">
+                        <button type="button" onClick={() => setAddQty((q) => Math.max(1, q - 1))} className="w-10 h-10 rounded-full bg-white flex items-center justify-center shadow-sm active:scale-95" aria-label="Less"><Minus size={16} /></button>
+                        <span className="w-6 text-center font-bold text-lg">{addQty}</span>
+                        <button type="button" onClick={() => setAddQty((q) => Math.min(20, q + 1))} className="w-10 h-10 rounded-full bg-white flex items-center justify-center shadow-sm active:scale-95" aria-label="More"><Plus size={16} /></button>
+                      </div>
+                      <button type="button" onClick={addSelectedToOrder} className="flex-1 py-3.5 rounded-2xl text-white font-extrabold shadow-lg active:scale-[0.98] transition-transform" style={{ backgroundColor: themeColor }}>
+                        Add · ${(activeDiscPrice * addQty).toFixed(2)}
+                      </button>
+                    </div>
+                  )
+                )}
               </div>
 
             </div>
@@ -706,7 +742,7 @@ export default function MenuClient({
         </div>
       )}
 
-      <CartFloat themeColor={themeColor} />
+      {gateOrdering ? <GateOrderPanel slug={gateOrdering.slug} cart={gateCart} themeColor={themeColor} /> : <CartFloat themeColor={themeColor} />}
     </main>
   );
 }

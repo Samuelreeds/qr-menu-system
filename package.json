@@ -11,7 +11,8 @@
     "build": "npx prisma generate && next build",
     "start": "next start",
     "lint": "eslint",
-    "test:telegram": "node --import tsx --test tests/telegram/reports.test.mts"
+    "test:telegram": "node --import tsx --test tests/telegram/reports.test.mts",
+    "test:gate": "node --import tsx --test tests/gate/gate-orders.test.mts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

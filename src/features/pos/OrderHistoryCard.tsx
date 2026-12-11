@@ -6,6 +6,18 @@ import { ChevronDown, Image as ImageIcon, Banknote, CreditCard, Trash2, XCircle,
 import { deleteOrder, updateOrderStatus, settleUnpaidOrder } from '@/lib/actions';
 import { generateReceiptText, getCorrectedOrderTotals, EXCHANGE_RATE } from '@/components/shared/PosReceipt';
 
+// Gate orders (customers ordering from the gate QR) keep their short daily number (G-001) and show the customer's phone.
+const isGateOrder = (order: any) => order?.source === 'GATE';
+const orderLabel = (order: any) => isGateOrder(order) ? `Gate ${order.orderNumber || ''}` : `#ORD-${(order.orderNumber || order.id).slice(-6).toUpperCase()}`;
+function GateTag({ order }: { order: any }) {
+  if (!isGateOrder(order)) return null;
+  return (
+    <span className="text-[11px] font-bold text-amber-700 mt-0.5">
+      Gate order{order.customerPhone ? <> · <a href={`tel:${order.customerPhone}`} onClick={(e) => e.stopPropagation()} className="underline">{order.customerPhone}</a></> : null}
+    </span>
+  );
+}
+
 export default function OrderHistoryCard({ 
   order, 
   shopName = "Store", 
@@ -248,8 +260,9 @@ export default function OrderHistoryCard({
           )}
           <div className="flex flex-col">
             <span className="font-extrabold text-gray-900 text-[13px]">
-              #ORD-{(order.orderNumber || order.id).slice(-6).toUpperCase()}
+              {orderLabel(order)}
             </span>
+            <GateTag order={order} />
             <span className="text-[11px] text-gray-400 mt-0.5">
               {new Date(order.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
             </span>
@@ -307,8 +320,9 @@ export default function OrderHistoryCard({
             )}
             <div className="flex flex-col">
               <span className="font-extrabold text-gray-900 text-sm">
-                #ORD-{(order.orderNumber || order.id).slice(-6).toUpperCase()}
+                {orderLabel(order)}
               </span>
+              <GateTag order={order} />
               <span className="text-[11px] text-gray-400 mt-0.5">
                 {new Date(order.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
               </span>

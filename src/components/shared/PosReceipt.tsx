@@ -121,9 +121,11 @@ export function generateReceiptText(order: any, shopName: string, isReprint: boo
 interface PosReceiptProps {
   order: any;
   shopName: string;
+  /** The shop's logo (ShopSettings.logo). Without one the receipt starts with the shop name. */
+  logoUrl?: string | null;
 }
 
-export default function PosReceipt({ order, shopName }: PosReceiptProps) {
+export default function PosReceipt({ order, shopName, logoUrl }: PosReceiptProps) {
   if (!order) return null;
 
   const totals = getCorrectedOrderTotals(order);
@@ -183,7 +185,7 @@ export default function PosReceipt({ order, shopName }: PosReceiptProps) {
         }
 
         .logo-area { text-align: center; margin-bottom: 16px; }
-        .logo-icon { width: 72px; height: 72px; margin: 0 auto 10px; display: block; }
+        .logo-icon { max-width: 140px; max-height: 80px; width: auto; height: auto; object-fit: contain; margin: 0 auto 10px; display: block; filter: grayscale(1); }
         .store-name {
           font-family: 'Arial Black', Arial, sans-serif;
           font-size: 28px; 
@@ -272,16 +274,10 @@ export default function PosReceipt({ order, shopName }: PosReceiptProps) {
       <div className="receipt" id="receipt">
         {/* LOGO */}
         <div className="logo-area">
-          <svg className="logo-icon" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">
-            <ellipse cx="40" cy="56" rx="18" ry="16" fill="#111"/>
-            <ellipse cx="40" cy="38" rx="11" ry="13" fill="#111"/>
-            <ellipse cx="33" cy="20" rx="4.5" ry="13" fill="#111" transform="rotate(-10 33 20)"/>
-            <ellipse cx="47" cy="18" rx="4.5" ry="13" fill="#111" transform="rotate(10 47 18)"/>
-            <circle cx="44" cy="35" r="1.5" fill="#fff"/>
-            <ellipse cx="55" cy="50" rx="3" ry="8" fill="#111" transform="rotate(-30 55 50)"/>
-            <ellipse cx="58" cy="42" rx="2" ry="5" fill="#111" transform="rotate(-50 58 42)"/>
-            <ellipse cx="52" cy="41" rx="2" ry="5" fill="#111" transform="rotate(-10 52 41)"/>
-          </svg>
+          {logoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className="logo-icon" src={logoUrl} alt="" />
+          ) : null}
           <div className="store-name">{shopName || "SCANDINE"}</div>
         </div>
 

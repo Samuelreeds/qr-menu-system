@@ -94,3 +94,10 @@ export {
   openShift,
   closeShift,
 } from './shifts';
+export {
+  submitGateOrder,
+  getGateOrderStatus,
+  getGateOrderingState,
+  setGateOrdering,
+  getLatestGateOrder,
+} from './gate';

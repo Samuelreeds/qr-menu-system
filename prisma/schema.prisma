@@ -251,6 +251,9 @@ model ShopSettings {
   printerUrl    String?
   qrImage       String?
   sortByPriceDesc Boolean @default(false)
+
+  // Customers order on their phone from the QR at the shop's gate (/{slug}/gate) and pay at the window
+  gateOrderEnabled Boolean @default(false)
   printMode String @default("legacy")
   printServerLastSeen DateTime?
   printerStatus String?   @default("DISCONNECTED")
@@ -364,6 +367,12 @@ model Order {
   status        OrderStatus   @default(PENDING)
   isPaid        Boolean       @default(false)
 
+  // Customer self-orders: source = 'GATE' for orders placed from the gate QR (null = staff/POS).
+  // publicToken lets the customer's phone read that one order's status, nothing else.
+  source        String?
+  customerPhone String?
+  publicToken   String?
+
   // Relation to items
   items OrderItem[]
 
@@ -372,6 +381,7 @@ model Order {
 
   @@index([shopId])
   @@index([shopId, createdAt])
+  @@index([shopId, source, createdAt])
   @@index([userId])
 }
 
