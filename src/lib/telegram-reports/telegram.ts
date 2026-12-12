@@ -4,9 +4,10 @@
 export type SendResult = { ok: boolean; error?: string; blocked?: boolean };
 
 export type TelegramApi = {
-  sendMessage(chatId: string, text: string): Promise<SendResult>;
+  /** `threadId` posts into a topic of a group with topics. */
+  sendMessage(chatId: string, text: string, threadId?: number): Promise<SendResult>;
   /** Sends a file with an HTML caption (max 1024 characters). */
-  sendDocument(chatId: string, fileName: string, bytes: Uint8Array, caption: string): Promise<SendResult>;
+  sendDocument(chatId: string, fileName: string, bytes: Uint8Array, caption: string, threadId?: number): Promise<SendResult>;
   getBotUsername(): Promise<string | null>;
 };
 
@@ -39,10 +40,14 @@ export function createTelegramApi(opts: { token: string; fetch?: typeof fetch; b
     }
   };
   return {
-    sendMessage: (chatId, text) => send('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true }),
-    sendDocument(chatId, fileName, bytes, caption) {
+    sendMessage: (chatId, text, threadId) => send('sendMessage', {
+      chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true,
+      ...(threadId ? { message_thread_id: threadId } : {}),
+    }),
+    sendDocument(chatId, fileName, bytes, caption, threadId) {
       const form = new FormData();
       form.append('chat_id', chatId);
+      if (threadId) form.append('message_thread_id', String(threadId));
       form.append('caption', caption);
       form.append('parse_mode', 'HTML');
       form.append('document', new Blob([bytes as any], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), fileName);

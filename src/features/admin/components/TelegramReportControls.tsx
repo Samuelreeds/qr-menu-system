@@ -58,7 +58,7 @@ export default function TelegramReportControls({ reportType, startDate, endDate 
           <p className="text-xs font-bold text-gray-900 flex items-center gap-1.5"><Send size={14} className="text-sky-500" /> Telegram reports</p>
           <p className="text-[11px] text-gray-500 mt-0.5">
             {!status.botConfigured ? 'The Telegram bot is not set up on the server yet.'
-              : status.linked ? <>Connected to <b>{status.name}</b> · {status.reportsEnabled ? 'daily 23:00 + monthly on the last day' : 'automatic reports paused'}</>
+              : status.linked ? <>Connected to <b>{status.name}</b> · {status.groupReports ? 'automatic reports go to the shop group' : status.reportsEnabled ? 'daily 23:00 + monthly on the last day' : 'automatic reports paused'}</>
               : 'Get the daily (23:00) and monthly reports in your own Telegram.'}
           </p>
         </div>

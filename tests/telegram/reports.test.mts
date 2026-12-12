@@ -29,7 +29,7 @@ const { createTelegramApi } = await import('../../src/lib/telegram-reports/teleg
 const db: any = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) } as any);
 
 // ---------------------------------------------------------------- fake Telegram
-type Sent = { method: string; chat_id: string; text: string; fileName?: string; bytes?: Uint8Array };
+type Sent = { method: string; chat_id: string; text: string; fileName?: string; bytes?: Uint8Array; thread?: string };
 function fakeTelegram(opts: { blocked?: Set<string>; refuseFiles?: boolean } = {}) {
   const sent: Sent[] = [];
   const fetchImpl = async (u: any, init: any) => {
@@ -45,7 +45,8 @@ function fakeTelegram(opts: { blocked?: Set<string>; refuseFiles?: boolean } = {
       if (opts.blocked?.has(chat)) return new Response(JSON.stringify({ ok: false, description: 'Forbidden: bot was blocked by the user' }), { status: 403 });
       if (opts.refuseFiles) return new Response(JSON.stringify({ ok: false, description: 'Bad Request: file rejected' }), { status: 400 });
       const doc = form.get('document') as File;
-      sent.push({ method, chat_id: chat, text: caption, fileName: doc.name, bytes: new Uint8Array(await doc.arrayBuffer()) });
+      const thread = form.get('message_thread_id');
+      sent.push({ method, chat_id: chat, text: caption, fileName: doc.name, bytes: new Uint8Array(await doc.arrayBuffer()), ...(thread ? { thread: String(thread) } : {}) });
       return new Response(JSON.stringify({ ok: true, result: { message_id: sent.length } }));
     }
     const body = JSON.parse(init.body || '{}');
@@ -53,7 +54,7 @@ function fakeTelegram(opts: { blocked?: Set<string>; refuseFiles?: boolean } = {
       assert.equal(body.parse_mode, 'HTML');
       assert.ok(body.text.length <= 4096, 'within Telegram limit');
       if (opts.blocked?.has(String(body.chat_id))) return new Response(JSON.stringify({ ok: false, description: 'Forbidden: bot was blocked by the user' }), { status: 403 });
-      sent.push({ method, chat_id: String(body.chat_id), text: body.text });
+      sent.push({ method, chat_id: String(body.chat_id), text: body.text, ...(body.message_thread_id ? { thread: String(body.message_thread_id) } : {}) });
       return new Response(JSON.stringify({ ok: true, result: { message_id: sent.length } }));
     }
     if (method === 'getMe') return new Response(JSON.stringify({ ok: true, result: { username: 'ScandineTestBot' } }));
@@ -451,6 +452,48 @@ test('23:00 run: daily to every linked owner/admin, monthly on the last day, nev
   ]);
   assert.equal(a.sent + b.sent, 2, 'owner + admin, once each');
   assert.equal(a.monthly, null, '30 Dec is not the last day: no monthly');
+});
+
+test('group reports: the shop group (and its topic) gets them instead of personal chats, once', async () => {
+  await db.telegramAccount.deleteMany({});
+  const grp = await makeShop('Group Cafe', { telegramChatId: '-1009001', groupReportsEnabled: true, reportTopicId: '77' });
+  await order(grp.shop.id, grp.product.id, L(2026, 11, 20, 9, 0));
+  const grpOwner = await linkedAdmin(grp.shop.id, 'OWNER');
+  // switch on but no group chat id: falls back to personal chats
+  const noChat = await makeShop('No Chat Cafe', { groupReportsEnabled: true });
+  const noChatOwner = await linkedAdmin(noChat.shop.id, 'OWNER');
+  // a locked shop's group gets nothing
+  await makeShop('Locked Group Cafe', { telegramChatId: '-1009002', groupReportsEnabled: true, status: 'LOCKED' });
+
+  const tg = fakeTelegram();
+  const now = new Date('2026-11-20T16:05:00Z'); // 23:05 on 20 Nov
+  const r1 = await S.runScheduledReports({ db, api: tg.api, now, log: quiet });
+  assert.equal(r1.sent, 2, 'group + the no-chat shop owner');
+  const toGroup = tg.sent.filter((s) => s.chat_id === '-1009001');
+  assert.equal(toGroup.length, 1);
+  assert.equal(toGroup[0].thread, '77', 'posted into the report topic');
+  assert.equal(toGroup[0].fileName, 'Business_Report_2026-11-20.xlsx');
+  assert.ok(toGroup[0].text.includes('<b>Group Cafe</b>') && toGroup[0].text.includes('<b>Product Sales:</b> $2.50'));
+  assert.equal(tg.sent.filter((s) => s.chat_id === grpOwner.chatId).length, 0, 'group only: the owner gets no personal copy');
+  assert.equal(tg.sent.filter((s) => s.chat_id === noChatOwner.chatId).length, 1);
+  assert.equal(tg.sent.filter((s) => s.chat_id === '-1009002').length, 0, 'locked shop skipped');
+  assert.equal(await db.telegramReportDelivery.count({ where: { shopId: grp.shop.id, userId: S.GROUP_RECIPIENT, status: 'SENT' } }), 1);
+
+  const r2 = await S.runScheduledReports({ db, api: tg.api, now: new Date('2026-11-20T16:30:00Z'), log: quiet });
+  assert.equal(r2.sent, 0, 'never twice');
+
+  // no topic: posted to the main chat
+  await db.shop.update({ where: { id: grp.shop.id }, data: { reportTopicId: null } });
+  const tg2 = fakeTelegram();
+  await S.runScheduledReports({ db, api: tg2.api, now: new Date('2026-11-21T16:05:00Z'), log: quiet });
+  const g2 = tg2.sent.filter((s) => s.chat_id === '-1009001');
+  assert.equal(g2.length, 1);
+  assert.equal(g2[0].thread, undefined);
+
+  assert.equal(S.parseTopicId(' 12 '), 12);
+  for (const bad of ['', 'abc', '-3', '0', '1.5', null]) assert.equal(S.parseTopicId(bad as any), undefined);
+  assert.equal(S.groupTargetOf({ groupReportsEnabled: true, telegramChatId: '  ' }), null);
+  assert.equal(S.groupTargetOf({ groupReportsEnabled: false, telegramChatId: '-1' }), null);
 });
 
 // ================================================================= HTTP endpoints

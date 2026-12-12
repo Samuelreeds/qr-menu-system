@@ -6,6 +6,7 @@ import { ClipboardList, Download, Loader2, FileSpreadsheet, X, Search, Trash2 } 
 import OrderHistoryCard from "@/features/pos/OrderHistoryCard";
 import { deleteOrder } from '@/lib/actions';
 import TelegramReportControls from '@/features/admin/components/TelegramReportControls';
+import GroupReportControls from '@/features/admin/components/GroupReportControls';
 
 interface OrdersTabProps {
   shopId: string;
@@ -358,6 +359,7 @@ export default function OrdersTab({
               {isExporting ? "Generating Excel..." : "Download Data"}
             </button>
             <TelegramReportControls reportType={reportType} startDate={exportStartDate} endDate={exportEndDate} />
+            <GroupReportControls reportType={reportType} startDate={exportStartDate} endDate={exportEndDate} />
           </div>
         </div>
       )}

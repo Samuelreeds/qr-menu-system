@@ -1,7 +1,9 @@
 // Telegram reports: account linking, the bot's commands, and the scheduled 23:00 send.
 //
-// Who receives reports: only OWNER/ADMIN users of a shop who linked their PERSONAL Telegram
-// (private chat with the bot). Nothing is ever sent to the shop's group chat.
+// Who receives the scheduled 23:00 reports: OWNER/ADMIN users of a shop who linked their PERSONAL
+// Telegram (private chat with the bot) - unless the owner turned on "group reports" for the shop:
+// then they go ONLY to the shop's group (Shop.telegramChatId, optional topic Shop.reportTopicId).
+// /report and "Send to my Telegram" always answer in the personal chat.
 // Group messages to the bot are ignored. Every check is repeated at send time, so removing
 // someone's admin role stops their reports immediately.
 import crypto from 'node:crypto';
@@ -76,18 +78,40 @@ export function prepareReport(report: ShopReport, log: Log = console): Prepared 
 }
 
 /** Sends the Excel file with the template as its caption. If the file cannot be sent, the figures still go as a message. */
-export async function deliverReport(api: TelegramApi, chatId: string, p: Prepared): Promise<SendResult> {
+export async function deliverReport(api: TelegramApi, chatId: string, p: Prepared, threadId?: number): Promise<SendResult> {
   if (p.file) {
-    const r = await api.sendDocument(chatId, p.fileName, p.file, p.caption);
+    const r = await api.sendDocument(chatId, p.fileName, p.file, p.caption, threadId);
     if (r.ok || r.blocked) return r;
   }
-  return api.sendMessage(chatId, p.caption);
+  return api.sendMessage(chatId, p.caption, threadId);
 }
 
-/** Builds and sends one shop's report for a period to one chat. */
-export async function sendShopReport(deps: { db: Db; api: TelegramApi; now?: Date; log?: Log }, shopId: string, period: ReportPeriod, chatId: string) {
+/** Builds and sends one shop's report for a period to one chat (a topic of it with `threadId`). */
+export async function sendShopReport(deps: { db: Db; api: TelegramApi; now?: Date; log?: Log }, shopId: string, period: ReportPeriod, chatId: string, threadId?: number) {
   const report = await buildShopReport(deps.db, shopId, period, deps.now || new Date());
-  return deliverReport(deps.api, chatId, prepareReport(report, deps.log));
+  return deliverReport(deps.api, chatId, prepareReport(report, deps.log), threadId);
+}
+
+// ---------------------------------------------------------------- shop group
+
+/** Delivery records for the group use this in place of a user id. */
+export const GROUP_RECIPIENT = 'GROUP';
+
+/** A topic id as Telegram wants it, or undefined when blank/invalid. */
+export function parseTopicId(raw: string | null | undefined): number | undefined {
+  const s = String(raw ?? '').trim();
+  if (!/^\d{1,10}$/.test(s)) return undefined;
+  const n = Number(s);
+  return n > 0 ? n : undefined;
+}
+
+export type GroupTarget = { chatId: string; threadId?: number };
+
+/** Where a shop's scheduled reports go when group reports are on; null = personal chats as before. */
+export function groupTargetOf(shop: { groupReportsEnabled?: boolean | null; telegramChatId?: string | null; reportTopicId?: string | null }): GroupTarget | null {
+  const chatId = String(shop.telegramChatId ?? '').trim();
+  if (!shop.groupReportsEnabled || !chatId) return null;
+  return { chatId, threadId: parseTopicId(shop.reportTopicId) };
 }
 
 // ---------------------------------------------------------------- bot commands (webhook)
@@ -190,8 +214,9 @@ async function claim(db: Db, key: { shopId: string; userId: string; kind: string
 
 /**
  * Sends the daily report for the business day that just closed (and the monthly report when that
- * day is the last of the month) to every linked OWNER/ADMIN. Safe to run more than once.
- * `day` re-sends a specific business day (only to people who did not get it yet).
+ * day is the last of the month) to every linked OWNER/ADMIN, or to the shop group only for shops
+ * with group reports on. Safe to run more than once.
+ * `day` re-sends a specific business day (only to recipients who did not get it yet).
  */
 export async function runScheduledReports(deps: { db: Db; api: TelegramApi; now?: Date; log?: Log; day?: LocalDate }): Promise<ScheduleResult> {
   const now = deps.now || new Date();
@@ -200,11 +225,26 @@ export async function runScheduledReports(deps: { db: Db; api: TelegramApi; now?
   const jobs: ReportPeriod[] = [dailyPeriod(day, now)];
   if (isLastDayOfMonth(day)) jobs.push(monthlyPeriod(day.y, day.m, now));
 
+  type Recipient = { chatId: string; userId: string; threadId?: number };
+  const byShop = new Map<string, Recipient[]>();
+
+  // Shops that send to their group: the group is the only recipient.
+  const groupShops = await deps.db.shop.findMany({
+    where: { groupReportsEnabled: true, isDemo: false, deletedAt: null, NOT: { status: 'LOCKED' } },
+    select: { id: true, groupReportsEnabled: true, telegramChatId: true, reportTopicId: true },
+  });
+  const groupOnly = new Set<string>();
+  for (const s of groupShops) {
+    const target = groupTargetOf(s);
+    if (!target) continue; // switch on but no group chat id yet: personal chats as before
+    groupOnly.add(s.id);
+    byShop.set(s.id, [{ chatId: target.chatId, userId: GROUP_RECIPIENT, threadId: target.threadId }]);
+  }
+
   const accounts = await deps.db.telegramAccount.findMany({ where: { reportsEnabled: true }, select: { userId: true, chatId: true } });
-  const byShop = new Map<string, { chatId: string; userId: string }[]>();
   for (const a of accounts) {
     for (const shop of await adminShopsOf(deps.db, a.userId)) {
-      if (shop.isDemo) continue;
+      if (shop.isDemo || groupOnly.has(shop.id)) continue;
       const list = byShop.get(shop.id) || [];
       list.push({ chatId: a.chatId, userId: a.userId });
       byShop.set(shop.id, list);
@@ -220,7 +260,7 @@ export async function runScheduledReports(deps: { db: Db; api: TelegramApi; now?
         try {
           if (!(await claim(deps.db, key, rcp.chatId))) { result.skipped++; continue; }
           prepared ??= prepareReport(await buildShopReport(deps.db, shopId, period, now), log);
-          const r = await deliverReport(deps.api, rcp.chatId, prepared);
+          const r = await deliverReport(deps.api, rcp.chatId, prepared, rcp.threadId);
           await deps.db.telegramReportDelivery.update({ where: { shopId_userId_kind_periodKey: key }, data: r.ok ? { status: 'SENT', error: null } : { status: 'FAILED', error: r.error || 'failed' } });
           if (r.ok) result.sent++;
           else { result.failed++; result.failures.push({ ...key, kind: period.kind, error: r.error || 'failed' }); }

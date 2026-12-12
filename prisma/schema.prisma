@@ -87,6 +87,9 @@ model Shop {
   telegramChatId               String?
   staffCallTopicId             String?
   newOrderTopicId              String?
+  // Scheduled Telegram reports go to the shop group (telegramChatId) instead of owners' personal chats.
+  groupReportsEnabled          Boolean @default(false)
+  reportTopicId                String?
 
   staffCalls StaffCallRequest[] @relation("ShopStaffCalls")
   tables     Table[]            @relation("ShopTables")
