@@ -55,6 +55,8 @@ export async function loadShopMenu(slug: string, tableId?: string) {
 
   // ORDER FROM THE GATE: the plan allows it and the owner switched it on
   const gateOrderingOpen = !!(planLimits as any)?.featOrderFromTable && !!shop.settings?.gateOrderEnabled;
+  // ORDER FROM THE TABLE: same plan feature, its own switch, and a valid active table QR
+  const tableOrderingOpen = !!(planLimits as any)?.featOrderFromTable && !!(shop.settings as any)?.tableOrderEnabled && tableContext.isValid;
 
   const safeSettings = shop.settings || {
     name: shop.name,
@@ -147,5 +149,6 @@ export async function loadShopMenu(slug: string, tableId?: string) {
     isStaffCallActive,
     tableContext,
     gateOrderingOpen,
+    tableOrderingOpen,
   };
 }

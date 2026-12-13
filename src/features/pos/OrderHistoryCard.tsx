@@ -25,7 +25,9 @@ export default function OrderHistoryCard({
   qrImage,
   isSelected,
   onToggleSelect,
-  printMode = "legacy"
+  printMode = "legacy",
+  payOnly = false,
+  onPayDone
 }: { 
   order: any, 
   shopName?: string, 
@@ -33,7 +35,10 @@ export default function OrderHistoryCard({
   qrImage?: string | null,
   isSelected?: boolean,
   onToggleSelect?: (id: string) => void,
-  printMode?: string
+  printMode?: string,
+  /** Show only the Settle Payment screen (the table board opens it); onPayDone(true) once paid. */
+  payOnly?: boolean,
+  onPayDone?: (paid: boolean) => void
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -42,7 +47,7 @@ export default function OrderHistoryCard({
   const [optimisticIsPaid, setOptimisticIsPaid] = useState(order.isPaid);
   const [isOptimisticallyDeleted, setIsOptimisticallyDeleted] = useState(false);
   
-  const [modalAction, setModalAction] = useState<'delete' | 'cancel' | 'pay' | null>(null);
+  const [modalAction, setModalAction] = useState<'delete' | 'cancel' | 'pay' | null>(payOnly ? 'pay' : null);
   const [activeTab, setActiveTab] = useState<'cash' | 'khqr'>('cash');
   const [printReceipt, setPrintReceipt] = useState(true);
 
@@ -93,7 +98,8 @@ export default function OrderHistoryCard({
     setModalAction(null);
 
     startTransition(async () => { 
-      await settleUnpaidOrder(order.id, method, totals.total); 
+      const r = await settleUnpaidOrder(order.id, method, totals.total);
+      if (!r?.success) { setOptimisticStatus(order.status); setOptimisticIsPaid(order.isPaid); alert(r?.error || 'The payment could not be saved.'); if (payOnly) onPayDone?.(false); return; }
       
       if (printReceipt && printerUrl) {
         try {
@@ -115,6 +121,7 @@ export default function OrderHistoryCard({
           console.error("Failed to print settled order receipt", err);
         }
       }
+      if (payOnly) onPayDone?.(true);
     });
   };
 
@@ -135,16 +142,12 @@ export default function OrderHistoryCard({
     return `$${usdAmount.toFixed(2)}`;
   };
 
-  return (
-    <div className={`bg-white transition-colors duration-200 ${isCancelled ? 'opacity-75' : ''} ${isSelected ? 'bg-blue-50/20' : ''}`}>
-      
-      {/* --- PAYMENT & ACTION MODALS (Unchanged logic) --- */}
-      {modalAction === 'pay' && (
+  const payModal = (modalAction === 'pay' && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-sm rounded-[32px] shadow-2xl overflow-hidden p-6 md:p-8 animate-in zoom-in-95 duration-200 flex flex-col" onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-5">
               <h3 className="font-extrabold text-gray-900 text-xl">Settle Payment</h3>
-              <button onClick={() => setModalAction(null)} className="text-gray-400 hover:bg-gray-100 p-2 rounded-full transition-colors active:scale-95"><X size={20} /></button>
+              <button onClick={() => { setModalAction(null); if (payOnly) onPayDone?.(false); }} className="text-gray-400 hover:bg-gray-100 p-2 rounded-full transition-colors active:scale-95"><X size={20} /></button>
             </div>
             <div className="flex bg-gray-100 p-1 rounded-xl mb-6">
               <button onClick={() => setActiveTab("cash")} className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${activeTab === 'cash' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>Cash</button>
@@ -218,7 +221,14 @@ export default function OrderHistoryCard({
             )}
           </div>
         </div>
-      )}
+      ));
+  if (payOnly) return payModal || null;
+
+  return (
+    <div className={`bg-white transition-colors duration-200 ${isCancelled ? 'opacity-75' : ''} ${isSelected ? 'bg-blue-50/20' : ''}`}>
+      
+      {/* --- PAYMENT & ACTION MODALS (Unchanged logic) --- */}
+      {payModal}
 
       {(modalAction === 'cancel' || modalAction === 'delete') && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 backdrop-blur-sm px-4">

@@ -18,15 +18,23 @@ export default async function GateOrderStatusPage({ params, searchParams }: {
 
   const [status, shop] = await Promise.all([
     readGateOrderStatus(prisma, id, token),
-    prisma.shop.findFirst({ where: { OR: [{ slug }, { id: slug }] }, select: { slug: true, name: true, settings: { select: { name: true, logo: true, themeColor: true } } } }),
+    prisma.shop.findFirst({ where: { OR: [{ slug }, { id: slug }] }, select: { id: true, slug: true, name: true, settings: { select: { name: true, logo: true, themeColor: true } } } }),
   ]);
   if (!status || !shop) notFound();
+
+  // a table order goes back to that table's menu; a gate order to the gate page
+  let menuHref = `/${shop.slug}/gate`;
+  if (status.source === 'TABLE' && status.tableLabel) {
+    const table = await prisma.table.findFirst({ where: { shopId: shop.id, label: status.tableLabel }, select: { id: true } });
+    menuHref = table ? `/${shop.slug}?tableId=${encodeURIComponent(table.id)}` : `/${shop.slug}`;
+  }
 
   return (
     <GateOrderStatusClient
       orderId={id}
       token={token!}
       initial={status}
+      menuHref={menuHref}
       shop={{ slug: shop.slug, name: shop.settings?.name || shop.name, logo: shop.settings?.logo || null, themeColor: shop.settings?.themeColor || '#111827' }}
     />
   );

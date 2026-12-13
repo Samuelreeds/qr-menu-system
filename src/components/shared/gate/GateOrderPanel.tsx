@@ -1,13 +1,17 @@
 'use client';
-// The gate page's order bar and checkout sheet: review items, give a phone number, send.
-// Payment happens at the pickup window, so there is no payment step here.
+// The order bar and checkout sheet for customer ordering: from the gate (review items, give a
+// phone number, send; pay at the pickup window) or from a table QR (no phone: the table is
+// enough; pay at the counter later). No payment step here.
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ShoppingBag, ChevronRight, X, Minus, Plus, Loader2, Phone, Clock } from 'lucide-react';
 import { submitGateOrder } from '@/lib/actions';
 import { phoneKey, type GateCart } from './useGateCart';
 
-export default function GateOrderPanel({ slug, cart, themeColor }: { slug: string; cart: GateCart; themeColor: string }) {
+export default function GateOrderPanel({ slug, cart, themeColor, tableId = null, tableLabel = null }: {
+  slug: string; cart: GateCart; themeColor: string; tableId?: string | null; tableLabel?: string | null;
+}) {
+  const atTable = !!tableId;
   const router = useRouter();
   const [sheetOpen, setOpen] = useState(false);
   const [phone, setPhone] = useState('');
@@ -23,17 +27,19 @@ export default function GateOrderPanel({ slug, cart, themeColor }: { slug: strin
 
   const send = async () => {
     setError(null);
-    const digits = phone.replace(/[^\d]/g, '');
-    if (digits.length < 8 || digits.length > 15) { setError('Please enter your phone number (8 to 15 digits).'); return; }
+    if (!atTable) {
+      const digits = phone.replace(/[^\d]/g, '');
+      if (digits.length < 8 || digits.length > 15) { setError('Please enter your phone number (8 to 15 digits).'); return; }
+    }
     setSending(true);
     try {
       const res = await submitGateOrder({
         slug,
-        phone,
+        ...(atTable ? { tableId } : { phone }),
         items: cart.items.map((i) => ({ productId: i.productId, variant: i.variant, qty: i.qty })),
       });
       if (!res.success) { setError(res.error); return; }
-      try { localStorage.setItem(phoneKey, phone); } catch { /* ignore */ }
+      if (!atTable) { try { localStorage.setItem(phoneKey, phone); } catch { /* ignore */ } }
       cart.setLastOrder({ id: res.orderId, token: res.token, orderNumber: res.orderNumber, at: Date.now() });
       cart.clear();
       router.push(`/${encodeURIComponent(res.shopSlug)}/gate/order/${encodeURIComponent(res.orderId)}?t=${encodeURIComponent(res.token)}`);
@@ -84,7 +90,7 @@ export default function GateOrderPanel({ slug, cart, themeColor }: { slug: strin
         <div className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center" onClick={() => !sending && setOpen(false)}>
           <div className="bg-white w-full max-w-md rounded-t-[32px] sm:rounded-[32px] max-h-[92vh] flex flex-col shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-6 pt-6 pb-4 border-b border-gray-100">
-              <h2 className="text-xl font-extrabold text-gray-900">Your order</h2>
+              <h2 className="text-xl font-extrabold text-gray-900">{atTable ? `Your order · Table ${tableLabel || ''}` : 'Your order'}</h2>
               <button type="button" onClick={() => setOpen(false)} disabled={sending} className="p-2 rounded-full bg-gray-100 text-gray-600" aria-label="Close"><X size={18} /></button>
             </div>
 
@@ -106,7 +112,7 @@ export default function GateOrderPanel({ slug, cart, themeColor }: { slug: strin
             </div>
 
             <div className="px-6 pt-4 pb-6 border-t border-gray-100 space-y-4">
-              <label className="block">
+              {!atTable && <label className="block">
                 <span className="block text-xs font-bold text-gray-500 uppercase tracking-widest mb-2">Phone number</span>
                 <span className="flex items-center gap-2 border-2 border-gray-200 rounded-2xl px-4 focus-within:border-gray-900">
                   <Phone size={18} className="text-gray-400" />
@@ -116,13 +122,13 @@ export default function GateOrderPanel({ slug, cart, themeColor }: { slug: strin
                   />
                 </span>
                 <span className="block text-xs text-gray-500 mt-1.5">We only use it to reach you about this order.</span>
-              </label>
+              </label>}
 
               <div className="flex items-center justify-between">
                 <span className="font-bold text-gray-700">Total</span>
                 <span className="text-2xl font-extrabold" style={{ color: themeColor }}>${cart.totals.total.toFixed(2)}</span>
               </div>
-              <p className="text-xs font-medium text-gray-500 -mt-2">Pay at the window when you collect your order.</p>
+              <p className="text-xs font-medium text-gray-500 -mt-2">{atTable ? 'We bring it to your table. Pay at the counter when you are done.' : 'Pay at the window when you collect your order.'}</p>
 
               {error && <p className="text-sm font-semibold text-red-700 bg-red-50 border border-red-100 rounded-xl p-3">{error}</p>}
 

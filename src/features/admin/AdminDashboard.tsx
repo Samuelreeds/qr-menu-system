@@ -2,6 +2,7 @@
 'use client';
 import Link from 'next/link';
 import TableManager from "@/components/shared/TableManager";
+import TablesLivePanel from "@/components/shared/TablesLivePanel";
 import { useState, useRef, useEffect, useOptimistic, startTransition, useMemo } from 'react';
 import { signOut } from "next-auth/react"; 
 import { arrayMove } from '@dnd-kit/sortable';
@@ -22,7 +23,7 @@ import {
   Image as ImageIcon, ChevronDown, ChevronUp, Store, Palette, Share2,
   Globe, Facebook, Instagram, Send, Youtube, Twitter, Linkedin,
   Check, List, Pencil, ExternalLink, QrCode, ChevronLeft, ChevronRight,
-  Info, Loader2, Clock, Lock, MoreVertical, Hash, ClipboardList, ShoppingCart, Activity, Package, Sparkles, Users, Layers, DollarSign
+  Info, Loader2, Clock, Lock, MoreVertical, Hash, ClipboardList, ShoppingCart, Activity, Package, Sparkles, Users, Layers, DollarSign, Armchair
 } from 'lucide-react'; 
 
 import LazyImage from "@/components/ui/LazyImage";
@@ -77,7 +78,7 @@ export default function AdminDashboard({ shopId, categories, products: initialPr
   const { shift, requireShift, initiateCloseShift } = useShift();
 
   const [deletedItemIds, setDeletedItemIds] = useState<string[]>([]);
-  const [activeTab, setActiveTab] = useState<'overview' | 'menu' | 'categories' | 'toppings' | 'inventory' | 'tables' | 'orders' | 'settings' | 'pos' | 'team'>(featPos ? 'overview' : 'menu');
+  const [activeTab, setActiveTab] = useState<'overview' | 'menu' | 'categories' | 'toppings' | 'inventory' | 'tables' | 'qr' | 'orders' | 'settings' | 'pos' | 'team'>(featPos ? 'overview' : 'menu');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('grid'); 
   const [isFormOpen, setIsFormOpen] = useState(false); 
   const [isCatFormOpen, setIsCatFormOpen] = useState(false); 
@@ -678,7 +679,7 @@ export default function AdminDashboard({ shopId, categories, products: initialPr
           <div className="mb-6 lg:hidden flex flex-col min-w-0"><h1 className="font-bold text-xl font-sans line-clamp-1 text-gray-900">{settingsState.getShopNamePreview() || 'AdminPanel'}</h1><span className={`inline-block mt-2 px-2.5 py-1 rounded-md text-[10px] uppercase font-bold tracking-wider w-max bg-orange-50 text-orange-600`}>{shopPlan} PLAN</span></div>
           <nav className="space-y-2 flex-1 min-h-0 overflow-y-auto no-scrollbar [-webkit-overflow-scrolling:touch]" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
             {featPos && (<><NavItem id="overview" icon={Activity} label="Overview" /><NavItem id="pos" icon={ShoppingCart} label="POS" /><NavItem id="orders" icon={ClipboardList} label="Orders" /></>)}
-            {!isFreePlan && <NavItem id="tables" icon={QrCode} label="Tables & QR" />}
+            {!isFreePlan && <NavItem id="tables" icon={Armchair} label="Tables" />}
             {isAdmin && (
               <div className="mt-8 pt-4 border-t border-gray-100">
                 {showText ? <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3 block px-4 animate-in fade-in duration-300">Management</span> : <div className="h-px w-8 bg-gray-200 mx-auto mb-3 mt-1 rounded-full"></div>}
@@ -687,6 +688,7 @@ export default function AdminDashboard({ shopId, categories, products: initialPr
                 <NavItem id="toppings" icon={Layers} label="Toppings" />
                 {featPos && <NavItem id="inventory" icon={Package} label="Inventory" />}
                 {featPos && <NavItem id="team" icon={Users} label="Staff & Team" />}
+                {!isFreePlan && <NavItem id="qr" icon={QrCode} label="QR Codes" />}
                 <NavItem id="settings" icon={Settings} label="Settings" />
               </div>
             )}
@@ -781,7 +783,8 @@ export default function AdminDashboard({ shopId, categories, products: initialPr
         )}
 
         {isAdmin && <div className={`${activeTab === 'toppings' ? 'block animate-in fade-in duration-300' : 'hidden'} print:hidden`}><ToppingsTab toppings={optToppings} onAddTopping={() => setIsToppingFormOpen(true)} onEditTopping={(topping) => { setEditingTopping(topping); setIsToppingFormOpen(true); }} onDeleteTopping={(id, name) => { const fd = new FormData(); fd.append('id', id); confirmDelete('topping', id, name, fd); }} /></div>}
-        {!isFreePlan && <div className={`${activeTab === 'tables' ? 'block animate-in fade-in duration-300' : 'hidden'} pb-12 print:hidden`}><TableManager shopId={shopId} shopSlug={shopSlug} /></div>}
+        {!isFreePlan && <div className={`${activeTab === 'tables' ? 'block animate-in fade-in duration-300' : 'hidden'} pb-12 print:hidden`}><TablesLivePanel canManage={isAdmin} onManage={() => handleTabClick('qr')} shopName={settings?.name || "Shop"} printerUrl={settingsState.printerUrl} qrImage={settings?.qrImage} printMode={(settings as any)?.printMode || "legacy"} onBrowserPrint={(o) => { setReceiptToPrint(o); setTimeout(() => window.print(), 300); }} /></div>}
+        {!isFreePlan && isAdmin && <div className={`${activeTab === 'qr' ? 'block animate-in fade-in duration-300' : 'hidden'} pb-12 print:hidden`}><TableManager shopId={shopId} shopSlug={shopSlug} /></div>}
 
         {isAdmin && (
           <div className={`${activeTab === 'settings' ? 'block animate-in slide-in-from-right-4 duration-300' : 'hidden'} max-w-2xl mx-auto space-y-6 pb-12 print:hidden`}>

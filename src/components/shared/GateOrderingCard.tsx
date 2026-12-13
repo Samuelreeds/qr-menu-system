@@ -53,7 +53,7 @@ export default function GateOrderingCard({ shopSlug }: { shopSlug: string }) {
   };
 
   return (
-    <div className="bg-white border border-gray-200 rounded-3xl p-6 shadow-sm mb-8">
+    <div className="bg-gray-50 border border-gray-200 rounded-3xl p-6">
       <div className="flex flex-col md:flex-row md:items-start gap-6">
         <div className="flex-1">
           <div className="flex items-center gap-3 mb-2">

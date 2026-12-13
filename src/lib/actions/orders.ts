@@ -206,16 +206,21 @@ export async function completeTableOrder(orderId: string) {
 }
 
 export async function settleUnpaidOrder(orderId: string, paymentMethod: string, amountReceived: number) {
+  // Only an order of the signed-in user's shop, and only a real payment method.
+  const shopId = await getActiveShopId();
+  if (!shopId) return { success: false, error: "Unauthorized" };
+  if (paymentMethod !== 'CASH' && paymentMethod !== 'KHQR') return { success: false, error: "Invalid payment method." };
   try {
-    await prisma.order.update({
-      where: { id: orderId },
+    const n = await prisma.order.updateMany({
+      where: { id: String(orderId || ''), shopId, status: { not: 'CANCELLED' } },
       data: {
         status: 'COMPLETED',
         isPaid: true,
         paymentMethod: paymentMethod as any,
-        amountReceived: amountReceived
+        amountReceived: Number(amountReceived) || 0
       }
     });
+    if (!n.count) return { success: false, error: "Order not found." };
     revalidatePath('/admin');
     return { success: true };
   } catch (error) {

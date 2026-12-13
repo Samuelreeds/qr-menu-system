@@ -42,6 +42,9 @@ export default async function ShopMenuPage({
         tableContext={menu.tableContext}
         shopId={menu.shop.id}
         shopSlug={menu.shop.slug}
+        gateOrdering={menu.tableOrderingOpen && menu.tableContext.tableId
+          ? { slug: menu.shop.slug, tableId: menu.tableContext.tableId, tableLabel: menu.tableContext.tableLabel }
+          : null}
       />
     </main>
   );

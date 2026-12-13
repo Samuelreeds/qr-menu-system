@@ -37,7 +37,7 @@ export default function GateOrderWatcher({ onOpenOrders }: { onOpenOrders?: () =
       if (stopped || latest === undefined) return;
       const id = latest?.id ?? null;
       if (lastSeen.current !== undefined && id && id !== lastSeen.current) {
-        setBanner(latest?.orderNumber || 'New order');
+        setBanner(latest?.tableLabel ? `New table order · Table ${latest.tableLabel}` : `New gate order ${latest?.orderNumber || ''}`.trim());
         chime();
         router.refresh();
       }
@@ -54,7 +54,7 @@ export default function GateOrderWatcher({ onOpenOrders }: { onOpenOrders?: () =
       <div className="flex items-center gap-3 bg-gray-900 text-white pl-4 pr-2 py-2.5 rounded-2xl shadow-2xl">
         <DoorOpen size={18} className="text-amber-400" />
         <button type="button" onClick={() => { onOpenOrders?.(); setBanner(null); }} className="text-sm font-bold">
-          New gate order {banner} · View
+          {banner} · View
         </button>
         <button type="button" onClick={() => setBanner(null)} className="p-1.5 rounded-full hover:bg-white/10" aria-label="Dismiss"><X size={16} /></button>
       </div>

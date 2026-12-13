@@ -257,6 +257,8 @@ model ShopSettings {
 
   // Customers order on their phone from the QR at the shop's gate (/{slug}/gate) and pay at the window
   gateOrderEnabled Boolean @default(false)
+  // Customers can order from a table's QR code (also needs the plan's featOrderFromTable)
+  tableOrderEnabled Boolean @default(false)
   printMode String @default("legacy")
   printServerLastSeen DateTime?
   printerStatus String?   @default("DISCONNECTED")
@@ -309,6 +311,13 @@ model Table {
   shop       Shop               @relation("ShopTables", fields: [shopId], references: [id], onDelete: Cascade)
   label      String
   isActive   Boolean            @default(true)
+  // Table List (floor plan): which area it is in, and how many seats it has.
+  area       String             @default("Indoor")
+  seats      Int                @default(4)
+  // Staff marked it reserved (cleared by staff). clearedAt: "Clear table" - orders before it are ignored.
+  reservedAt   DateTime?
+  reservedNote String?
+  clearedAt    DateTime?
   createdAt  DateTime           @default(now())
   updatedAt  DateTime           @updatedAt
   staffCalls StaffCallRequest[] @relation("TableStaffCalls")

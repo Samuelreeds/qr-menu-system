@@ -4,16 +4,28 @@ import React, { useEffect, useState } from "react";
 import { getShopTables, createTable, toggleTableStatus, updateTable, deleteTable } from "@/lib/table-actions";
 import { Copy, QrCode, Edit2, Trash2, Check, X, Download, MoreHorizontal, Power, PowerOff, Search, Loader2 } from "lucide-react";
 import GateOrderingCard from "./GateOrderingCard";
+import TableOrderingSwitch from "./TableOrderingSwitch";
 
 interface TableItem {
   id: string;
   label: string;
   isActive: boolean;
+  area?: string;
+  seats?: number;
 }
+
+/** Seats typed in the box: 1..20, anything else counts as 4. Checked on leaving the box / saving, not while typing. */
+const seatsOf = (raw: string) => {
+  const n = Math.round(Number(raw));
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, 20) : 4;
+};
+
 
 export default function TableManager({ shopId, shopSlug }: { shopId: string; shopSlug: string }) {
   const [tables, setTables] = useState<TableItem[]>([]);
   const [newLabel, setNewLabel] = useState("");
+  const [newArea, setNewArea] = useState("Indoor");
+  const [newSeats, setNewSeats] = useState("4");
   const [searchQuery, setSearchQuery] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [origin, setOrigin] = useState("");
@@ -21,6 +33,8 @@ export default function TableManager({ shopId, shopSlug }: { shopId: string; sho
   // Edit State
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editLabel, setEditLabel] = useState("");
+  const [editArea, setEditArea] = useState("Indoor");
+  const [editSeats, setEditSeats] = useState("4");
 
   // Dropdown State
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -51,7 +65,7 @@ export default function TableManager({ shopId, shopSlug }: { shopId: string; sho
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newLabel.trim()) return;
-    const res = await createTable(shopId, newLabel.trim().toUpperCase());
+    const res = await createTable(shopId, newLabel.trim().toUpperCase(), { area: newArea, seats: seatsOf(newSeats) });
     if (res.success) {
       setNewLabel("");
       fetchTables();
@@ -63,7 +77,7 @@ export default function TableManager({ shopId, shopSlug }: { shopId: string; sho
   const handleToggle = async (id: string, currentStatus: boolean) => {
     setTables((prev) => prev.map((t) => (t.id === id ? { ...t, isActive: !currentStatus } : t)));
     const res = await toggleTableStatus(id, shopId, !currentStatus);
-    if (!res.success) fetchTables(); 
+    if (!res.success) fetchTables();
   };
 
   const handleUpdate = async (id: string) => {
@@ -71,9 +85,9 @@ export default function TableManager({ shopId, shopSlug }: { shopId: string; sho
       setEditingId(null);
       return;
     }
-    setTables((prev) => prev.map((t) => (t.id === id ? { ...t, label: editLabel.trim().toUpperCase() } : t)));
+    setTables((prev) => prev.map((t) => (t.id === id ? { ...t, label: editLabel.trim().toUpperCase(), area: editArea.trim() || "Indoor", seats: seatsOf(editSeats) } : t)));
     setEditingId(null);
-    const res = await updateTable(id, shopId, editLabel.trim().toUpperCase());
+    const res = await updateTable(id, shopId, editLabel.trim().toUpperCase(), { area: editArea, seats: seatsOf(editSeats) });
     if (!res.success) {
       alert(res.message);
       fetchTables(); 
@@ -181,11 +195,20 @@ export default function TableManager({ shopId, shopSlug }: { shopId: string; sho
     <div className="bg-white rounded-[24px] shadow-sm border border-gray-200 p-6 sm:p-8 w-full max-w-6xl mx-auto">
       {/* SECTION HEADER */}
       <div className="mb-6">
-        <h2 className="text-2xl font-bold text-gray-900 mb-1 tracking-tight">Tables & QR Codes</h2>
-        <p className="text-sm text-gray-500 font-medium">Create tables and generate QR access for each one.</p>
+        <h2 className="text-2xl font-bold text-gray-900 mb-1 tracking-tight">QR Codes</h2>
+        <p className="text-sm text-gray-500 font-medium">The gate QR, and your tables with a QR code for each one.</p>
       </div>
 
-      <GateOrderingCard shopSlug={shopSlug} />
+      <div className="mb-8">
+        <GateOrderingCard shopSlug={shopSlug} />
+      </div>
+
+      <h3 className="text-lg font-bold text-gray-900 mb-4">Table QR codes</h3>
+      <TableOrderingSwitch />
+
+      <datalist id="table-areas">
+        {[...new Set(["Indoor", "Outdoor", ...tables.map((t) => t.area || "Indoor")])].map((a) => <option key={a} value={a} />)}
+      </datalist>
 
       {/* TOOLBAR: SEARCH & ADD */}
       <div className="flex flex-col lg:flex-row gap-4 mb-8">
@@ -202,20 +225,34 @@ export default function TableManager({ shopId, shopSlug }: { shopId: string; sho
         </div>
 
         {/* Add Table */}
-        <div className="flex-1 lg:max-w-md">
+        <div className="flex-1 lg:max-w-xl">
           <form onSubmit={handleCreate} className="flex flex-col sm:flex-row gap-2">
             <input
               type="text"
               value={newLabel}
               onChange={(e) => setNewLabel(e.target.value)}
               placeholder="e.g. T01, VIP-1"
-              className="flex-1 px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-gray-900 focus:bg-white text-sm font-medium transition-all uppercase placeholder:normal-case"
+              className="flex-1 min-w-0 px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-gray-900 focus:bg-white text-sm font-medium transition-all uppercase placeholder:normal-case"
             />
+            <input
+              type="text" list="table-areas" value={newArea} onChange={(e) => setNewArea(e.target.value)} maxLength={30}
+              placeholder="Area" aria-label="Area"
+              className="sm:w-28 px-3 py-3 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-gray-900 focus:bg-white text-sm font-medium"
+            />
+            <label className="relative sm:w-28 shrink-0" title="Seats at this table (1-20)">
+              <input
+                type="number" inputMode="numeric" min={1} max={20} value={newSeats}
+                onChange={(e) => setNewSeats(e.target.value)} onBlur={() => setNewSeats(String(seatsOf(newSeats)))}
+                aria-label="Seats"
+                className="w-full pl-3 pr-12 py-3 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-gray-900 focus:bg-white text-sm font-medium"
+              />
+              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-gray-400">seats</span>
+            </label>
             <button type="submit" disabled={!newLabel.trim()} className="w-full sm:w-auto px-6 py-3 bg-gray-900 text-white font-bold text-sm rounded-xl hover:bg-gray-800 disabled:opacity-50 transition-all active:scale-[0.98] whitespace-nowrap shadow-sm shrink-0">
               Add Table
             </button>
           </form>
-          <p className="text-[11px] text-gray-500 mt-2 ml-1 font-medium">Each table gets a unique customer link and QR code.</p>
+          <p className="text-[11px] text-gray-500 mt-2 ml-1 font-medium">Label, area (e.g. Indoor, Outdoor) and seats. Each table gets its own customer link and QR code.</p>
         </div>
       </div>
 
@@ -246,16 +283,25 @@ export default function TableManager({ shopId, shopSlug }: { shopId: string; sho
                 {/* CARD HEADER */}
                 <div className="flex justify-between items-start min-h-[56px]">
                   {isEditing ? (
-                    <div className="flex gap-2 w-full pr-2 z-10">
-                      <input 
-                        autoFocus
-                        value={editLabel}
-                        onChange={(e) => setEditLabel(e.target.value)}
-                        className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-gray-900 text-lg font-black uppercase w-full shadow-sm"
-                        onKeyDown={(e) => e.key === 'Enter' && handleUpdate(table.id)}
-                      />
-                      <button onClick={() => handleUpdate(table.id)} className="p-2.5 bg-green-50 text-green-700 border border-green-200 rounded-lg hover:bg-green-100 transition-colors shadow-sm"><Check size={18}/></button>
-                      <button onClick={() => setEditingId(null)} className="p-2.5 bg-gray-50 text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors shadow-sm"><X size={18}/></button>
+                    <div className="flex flex-col gap-2 w-full pr-2 z-10">
+                      <div className="flex gap-2">
+                        <input 
+                          autoFocus
+                          value={editLabel}
+                          onChange={(e) => setEditLabel(e.target.value)}
+                          className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-gray-900 text-lg font-black uppercase w-full shadow-sm"
+                          onKeyDown={(e) => e.key === 'Enter' && handleUpdate(table.id)}
+                        />
+                        <button onClick={() => handleUpdate(table.id)} className="p-2.5 bg-green-50 text-green-700 border border-green-200 rounded-lg hover:bg-green-100 transition-colors shadow-sm"><Check size={18}/></button>
+                        <button onClick={() => setEditingId(null)} className="p-2.5 bg-gray-50 text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors shadow-sm"><X size={18}/></button>
+                      </div>
+                      <div className="flex gap-2">
+                        <input type="text" list="table-areas" value={editArea} onChange={(e) => setEditArea(e.target.value)} maxLength={30} placeholder="Area" aria-label="Area" className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-gray-900 text-sm font-semibold" />
+                        <label className="relative w-28 shrink-0" title="Seats at this table (1-20)">
+                          <input type="number" inputMode="numeric" min={1} max={20} value={editSeats} onChange={(e) => setEditSeats(e.target.value)} onBlur={() => setEditSeats(String(seatsOf(editSeats)))} aria-label="Seats" className="w-full pl-3 pr-12 py-2 border border-gray-300 rounded-lg focus:outline-none focus:border-gray-900 text-sm font-semibold" />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-gray-400">seats</span>
+                        </label>
+                      </div>
                     </div>
                   ) : (
                     <>
@@ -264,7 +310,8 @@ export default function TableManager({ shopId, shopSlug }: { shopId: string; sho
                            <QrCode size={26} strokeWidth={2} />
                         </div>
                         <div className="flex flex-col justify-center">
-                           <span className={`text-xl font-black tracking-tight leading-none mb-1.5 ${table.isActive ? 'text-gray-900' : 'text-gray-500'}`}>{table.label}</span>
+                           <span className={`text-xl font-black tracking-tight leading-none mb-1 ${table.isActive ? 'text-gray-900' : 'text-gray-500'}`}>{table.label}</span>
+                           <span className="text-[11px] font-semibold text-gray-500 mb-1.5">{table.area || 'Indoor'} · {table.seats ?? 4} seats</span>
                            <div>
                              {table.isActive ? (
                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-green-50 text-green-700 text-[10px] font-bold uppercase rounded border border-green-100 tracking-wider">
@@ -289,8 +336,8 @@ export default function TableManager({ shopId, shopSlug }: { shopId: string; sho
                           <>
                             <div className="fixed inset-0 z-10" onClick={() => setOpenMenuId(null)} />
                             <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-gray-100 rounded-xl shadow-xl z-20 flex flex-col p-1.5 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
-                               <button onClick={() => { setEditingId(table.id); setEditLabel(table.label); setOpenMenuId(null); }} className="flex items-center gap-2.5 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 rounded-lg text-left font-semibold transition-colors">
-                                 <Edit2 size={16} className="text-gray-400"/> Edit Label
+                               <button onClick={() => { setEditingId(table.id); setEditLabel(table.label); setEditArea(table.area || 'Indoor'); setEditSeats(String(table.seats ?? 4)); setOpenMenuId(null); }} className="flex items-center gap-2.5 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 rounded-lg text-left font-semibold transition-colors">
+                                 <Edit2 size={16} className="text-gray-400"/> Edit Table
                                </button>
                                <button onClick={() => { handleToggle(table.id, table.isActive); setOpenMenuId(null); }} className="flex items-center gap-2.5 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 rounded-lg text-left font-semibold transition-colors">
                                  {table.isActive ? <><PowerOff size={16} className="text-gray-400"/> Disable Table</> : <><Power size={16} className="text-gray-400"/> Enable Table</>}

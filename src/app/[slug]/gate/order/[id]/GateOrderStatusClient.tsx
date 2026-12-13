@@ -14,11 +14,14 @@ const STEPS = [
   { key: 'COMPLETED', label: 'Done', icon: CheckCircle2 },
 ] as const;
 
-export default function GateOrderStatusClient({ orderId, token, initial, shop }: {
+export default function GateOrderStatusClient({ orderId, token, initial, shop, menuHref }: {
   orderId: string; token: string; initial: GateOrderStatus;
   shop: { slug: string; name: string; logo: string | null; themeColor: string };
+  /** Where "Order again" / "Order more" goes: the gate page, or the table's menu. */
+  menuHref: string;
 }) {
   const [order, setOrder] = useState(initial);
+  const atTable = order.source === 'TABLE';
   const finished = order.status === 'COMPLETED' || order.status === 'CANCELLED';
 
   useEffect(() => {
@@ -48,11 +51,11 @@ export default function GateOrderStatusClient({ orderId, token, initial, shop }:
         <div className="bg-white rounded-3xl shadow-sm border border-gray-100 p-6 text-center">
           <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">Your order number</p>
           <p className="text-6xl font-black tracking-tight my-2" style={{ color }}>{order.orderNumber}</p>
-          <p className="text-sm text-gray-500">Show this number at the window.</p>
+          <p className="text-sm text-gray-500">{atTable ? `Table ${order.tableLabel || ''} · we bring it to your table.` : 'Show this number at the window.'}</p>
 
           {order.status === 'CANCELLED' ? (
             <div className="mt-6 flex items-center justify-center gap-2 text-red-700 bg-red-50 rounded-2xl p-4 font-bold">
-              <XCircle size={20} /> This order was cancelled. Please ask at the window.
+              <XCircle size={20} /> This order was cancelled. Please ask {atTable ? 'the staff' : 'at the window'}.
             </div>
           ) : (
             <div className="mt-6 flex items-center justify-between">
@@ -86,13 +89,13 @@ export default function GateOrderStatusClient({ orderId, token, initial, shop }:
             <span className="text-2xl font-extrabold" style={{ color }}>${order.total.toFixed(2)}</span>
           </div>
           <p className="text-xs font-semibold mt-2 text-gray-500">
-            {order.isPaid ? 'Paid. Thank you!' : 'Pay at the window when you collect your order.'}
+            {order.isPaid ? 'Paid. Thank you!' : atTable ? 'Pay at the counter when you are done.' : 'Pay at the window when you collect your order.'}
             {order.phoneEnding ? ` · Phone ending ${order.phoneEnding}` : ''}
           </p>
         </div>
 
-        {finished && (
-          <a href={`/${shop.slug}/gate`} className="block text-center font-bold py-4 rounded-2xl text-white" style={{ backgroundColor: color }}>Order again</a>
+        {(finished || atTable) && (
+          <a href={menuHref} className="block text-center font-bold py-4 rounded-2xl text-white" style={{ backgroundColor: color }}>{atTable && !finished ? 'Order more' : 'Order again'}</a>
         )}
         {!finished && <p className="text-center text-xs text-gray-400">This page updates by itself.</p>}
       </div>

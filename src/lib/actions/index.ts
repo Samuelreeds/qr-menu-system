@@ -99,5 +99,6 @@ export {
   getGateOrderStatus,
   getGateOrderingState,
   setGateOrdering,
+  setTableOrdering,
   getLatestGateOrder,
 } from './gate';

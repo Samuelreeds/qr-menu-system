@@ -2,12 +2,17 @@
 // Run: npm run test:gate
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { placeGateOrder, readGateOrderStatus, normalizePhone, validateCart, shopDayStart, MAX_OPEN_PER_PHONE } from '../../src/lib/gate-orders.ts';
+import { placeGateOrder, readGateOrderStatus, normalizePhone, validateCart, shopDayStart, MAX_OPEN_PER_PHONE, MAX_OPEN_PER_TABLE, listGateOrdersForDesktop, gateOrderMessage } from '../../src/lib/gate-orders.ts';
 
 const NOW = new Date('2026-12-11T03:00:00Z'); // 10:00 in Phnom Penh
 
-function makeDb(over: { gateOn?: boolean; status?: string; deletedAt?: Date | null } = {}) {
-  const shop = { id: 'shop1', slug: 'hum', name: 'Hum', status: over.status ?? 'ACTIVE', deletedAt: over.deletedAt ?? null, isDemo: false, expiresAt: null, settings: { name: 'Hum Cafe', gateOrderEnabled: over.gateOn ?? true } };
+function makeDb(over: { gateOn?: boolean; tableOn?: boolean; status?: string; deletedAt?: Date | null } = {}) {
+  const shop = { id: 'shop1', slug: 'hum', name: 'Hum', status: over.status ?? 'ACTIVE', deletedAt: over.deletedAt ?? null, isDemo: false, expiresAt: null, settings: { name: 'Hum Cafe', gateOrderEnabled: over.gateOn ?? true, tableOrderEnabled: over.tableOn ?? true } };
+  const tables = [
+    { id: 'tbl1', shopId: 'shop1', label: 'T01', isActive: true },
+    { id: 'tbl-off', shopId: 'shop1', label: 'T09', isActive: false },
+    { id: 'tbl-other', shopId: 'shop2', label: 'T01', isActive: true },
+  ];
   const products = [
     { id: 'latte', shopId: 'shop1', name: 'Latte', price: 1.65, discount: 0, isSoldOut: false, deletedAt: null, category: { discount: 0 },
       variants: [{ name: 'Hot', price: 1.65 }, { name: 'Iced', price: 1.75 }, { name: 'Frappe', price: 2.0 }], ingredients: [{ ingredientId: 'milk', quantityUsed: 0.2 }] },
@@ -29,8 +34,10 @@ function makeDb(over: { gateOn?: boolean; status?: string; deletedAt?: Date | nu
     order: {
       count: async ({ where }: any) => orders.filter((o) => matches(o, where)).length,
       create: async ({ data }: any) => { const o = { id: `ord${orders.length + 1}`, ...data, items: data.items.create }; orders.push(o); return o; },
-      findFirst: async ({ where }: any) => orders.find((o) => o.id === where.id && o.publicToken === where.publicToken && o.source === where.source) ?? null,
+      findFirst: async ({ where }: any) => orders.find((o) => matches(o, where)) ?? null,
+      findMany: async ({ where }: any) => orders.filter((o) => matches(o, where)),
     },
+    table: { findFirst: async ({ where }: any) => tables.find((t) => matches(t, where)) ?? null },
     ingredient: {
       findFirst: async ({ where }: any) => ingredients.find((i) => i.id === where.id && i.shopId === where.shopId) ?? null,
       update: async ({ where, data }: any) => Object.assign(ingredients.find((i) => i.id === where.id)!, data),
@@ -195,4 +202,65 @@ test('Telegram message lists the order, phone and unpaid total', async () => {
   assert.match(msg, /012345678/);
   assert.match(msg, /2× Latte \(Iced\) — \$3\.50/);
   assert.match(msg, /Total: \$4\.90/);
+});
+
+// ---------------------------------------------------------------- ordering from a table QR
+
+test('table order: no phone, saved to that table as an unpaid TABLE order numbered TB-001', async () => {
+  const { db, orders, stockLogs } = makeDb();
+  const res: any = await placeGateOrder(db, { slug: 'hum', tableId: 'tbl1', items: [latte('Hot', 1)] }, deps());
+  assert.equal(res.success, true);
+  assert.equal(res.orderNumber, 'TB-001');
+  assert.equal(res.tableLabel, 'T01');
+  assert.equal(res.source, 'TABLE');
+  const o = orders[0];
+  assert.equal(o.source, 'TABLE');
+  assert.equal(o.orderType, 'TABLE');
+  assert.equal(o.tableNumber, 'T01');
+  assert.equal(o.customerPhone, null);
+  assert.equal(o.isPaid, false);
+  assert.equal(o.total, 1.65);
+  assert.match(stockLogs[0].reason, /TB-001\) table/);
+  // the gate keeps its own numbering
+  const g: any = await placeGateOrder(db, { slug: 'hum', phone: '012345678', items: [latte()] }, deps());
+  assert.equal(g.orderNumber, 'G-001');
+});
+
+test('table order: refused when switched off, not in the plan, or the table is off / of another shop', async () => {
+  const items = [latte('Hot', 1)];
+  assert.equal(((await placeGateOrder(makeDb({ tableOn: false }).db, { slug: 'hum', tableId: 'tbl1', items }, deps())) as any).code, 'TABLE_CLOSED');
+  assert.equal(((await placeGateOrder(makeDb().db, { slug: 'hum', tableId: 'tbl1', items }, deps({ orderFromGate: false, campaignDiscounts: false }))) as any).code, 'TABLE_CLOSED');
+  assert.equal(((await placeGateOrder(makeDb().db, { slug: 'hum', tableId: 'tbl-off', items }, deps())) as any).code, 'TABLE_UNAVAILABLE');
+  assert.equal(((await placeGateOrder(makeDb().db, { slug: 'hum', tableId: 'tbl-other', items }, deps())) as any).code, 'TABLE_UNAVAILABLE');
+  // the gate switch does not open tables, and the table switch does not open the gate
+  assert.equal(((await placeGateOrder(makeDb({ gateOn: false }).db, { slug: 'hum', tableId: 'tbl1', items }, deps())) as any).success, true);
+  assert.equal(((await placeGateOrder(makeDb({ gateOn: false }).db, { slug: 'hum', phone: '012345678', items }, deps())) as any).code, 'GATE_CLOSED');
+});
+
+test(`table order: at most ${MAX_OPEN_PER_TABLE} unfinished orders per table`, async () => {
+  const { db } = makeDb();
+  for (let i = 0; i < MAX_OPEN_PER_TABLE; i++) assert.equal(((await placeGateOrder(db, { slug: 'hum', tableId: 'tbl1', items: [latte('Hot', 1)] }, deps())) as any).success, true);
+  assert.equal(((await placeGateOrder(db, { slug: 'hum', tableId: 'tbl1', items: [latte('Hot', 1)] }, deps())) as any).code, 'TOO_MANY_OPEN');
+});
+
+test('table order: status page shows the table; desktop gets table orders only when it asks', async () => {
+  const { db } = makeDb();
+  const t: any = await placeGateOrder(db, { slug: 'hum', tableId: 'tbl1', items: [latte('Hot', 1)] }, deps());
+  await placeGateOrder(db, { slug: 'hum', phone: '012345678', items: [latte()] }, deps());
+  const s = await readGateOrderStatus(db, t.orderId, t.token);
+  assert.equal(s?.source, 'TABLE');
+  assert.equal(s?.tableLabel, 'T01');
+  assert.equal(s?.phoneEnding, '');
+  const old = await listGateOrdersForDesktop(db, 'shop1', null, NOW);
+  assert.deepEqual(old.map((o: any) => o.source), ['GATE'], 'older desktops: gate orders only');
+  const all = await listGateOrdersForDesktop(db, 'shop1', null, NOW, { includeTable: true });
+  assert.deepEqual(all.map((o: any) => o.source).sort(), ['GATE', 'TABLE']);
+});
+
+test('Telegram message for a table order names the table, no phone line', () => {
+  const msg = gateOrderMessage('Hum <Cafe>', { orderNumber: 'TB-003', phone: '', tableLabel: 'T01', total: 3.5, createdAt: NOW, items: [{ name: 'Latte', size: 'Hot', quantity: 2, price: 1.75 }] });
+  assert.match(msg, /New table order · Table T01/);
+  assert.match(msg, /Hum &lt;Cafe&gt;/);
+  assert.doesNotMatch(msg, /📞/);
+  assert.match(msg, /Total: \$3\.50/);
 });

@@ -84,7 +84,8 @@ interface MenuClientProps {
   shopId?: string;
   shopSlug?: string;
   /** Set on the gate page (/{slug}/gate): customers can build an order and send it. */
-  gateOrdering?: { slug: string } | null;
+  /** Customer ordering: from the gate (slug only) or from a table QR (with tableId / tableLabel). */
+  gateOrdering?: { slug: string; tableId?: string | null; tableLabel?: string | null } | null;
 }
 
 const BannerImage = ({ b, i, currentBanner }: { b: Banner; i: number; currentBanner: number }) => {
@@ -141,7 +142,8 @@ export default function MenuClient({
   const [selectedItem, setSelectedItem] = useState<Product | null>(null);
   const [selectedVariantIndex, setSelectedVariantIndex] = useState<number>(0);
   const [addQty, setAddQty] = useState(1);
-  const gateCart = useGateCart(gateOrdering?.slug || '');
+  // a table's cart is kept apart from the gate's and from other tables'
+  const gateCart = useGateCart(gateOrdering ? (gateOrdering.tableId ? `${gateOrdering.slug}:table:${gateOrdering.tableId}` : gateOrdering.slug) : '');
   const [currentBanner, setCurrentBanner] = useState(0);
   
   const [callState, setCallState] = useState<'IDLE' | 'CONFIRM' | 'LOADING' | 'SUCCESS' | 'ERROR'>('IDLE');
@@ -692,7 +694,7 @@ export default function MenuClient({
       )}
 
       {isStaffCallActive && tableContext?.isValid && (
-        <div className="fixed bottom-6 left-4 sm:left-6 z-50 flex flex-col items-start gap-2">
+        <div className={`fixed ${gateOrdering ? 'bottom-28' : 'bottom-6'} left-4 sm:left-6 z-50 flex flex-col items-start gap-2`}>
           {callState === 'CONFIRM' && (
              <div className="bg-white p-4 rounded-2xl shadow-2xl border border-gray-200 w-64 animate-in slide-in-from-bottom-2 origin-bottom-left">
                <p className="font-extrabold text-gray-900 mb-1">Call Staff?</p>
@@ -742,7 +744,7 @@ export default function MenuClient({
         </div>
       )}
 
-      {gateOrdering ? <GateOrderPanel slug={gateOrdering.slug} cart={gateCart} themeColor={themeColor} /> : <CartFloat themeColor={themeColor} />}
+      {gateOrdering ? <GateOrderPanel slug={gateOrdering.slug} tableId={gateOrdering.tableId || null} tableLabel={gateOrdering.tableLabel || null} cart={gateCart} themeColor={themeColor} /> : <CartFloat themeColor={themeColor} />}
     </main>
   );
 }
