@@ -1,7 +1,8 @@
 // src/components/pos/AdminPosSection.tsx
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
+import { applyPromotions } from '@/lib/promotions';
 import { ShoppingCart, Search, CloudOff, RefreshCcw, Printer, X, Map, ChevronDown, ChevronLeft, Loader2 } from 'lucide-react';
 import { useOrder } from "@/context/OrderContext";
 import EmptyState, { SearchEmptySVG } from "@/components/ui/EmptyState";
@@ -281,7 +282,9 @@ export default function AdminPosSection({
   printerUrl = "cloud", 
   qrImage, 
   toppings = [],
-  printMode = "cloud" // <-- ADDED
+  printMode = "cloud", // <-- ADDED
+  promotions = [],
+  allProducts
 }: { 
   dashboardCategories: Category[], 
   dashboardProducts: Product[], 
@@ -292,7 +295,10 @@ export default function AdminPosSection({
   printerUrl?: string, 
   qrImage?: string | null, 
   toppings?: Topping[],
-  printMode?: string // <-- ADDED
+  printMode?: string, // <-- ADDED
+  promotions?: any[],
+  /** every product (dashboardProducts can be search-filtered); used to price deals */
+  allProducts?: Product[]
 }) {
   const router = useRouter();
   const { addSuccessToast, addErrorToast } = useToast();
@@ -380,6 +386,15 @@ export default function AdminPosSection({
 
   const [activeCategory, setActiveCategory] = useState("all");
   const [billingItems, setBillingItems] = useState<BillingItem[]>([]);
+
+  // Campaign deals preview. createPosOrder recomputes them from the shop's saved deals, so the
+  // order only carries the cashier's own discount.
+  const dealsFor = (items: BillingItem[]) => applyPromotions(items.map((i, n) => {
+    const p: any = (allProducts || dashboardProducts).find((x) => x.id === i.productId);
+    const off = p ? (p.discount > 0 ? p.discount : (p.category?.discount || 0)) : 0;
+    return { key: String(n), productId: i.productId, categoryId: p?.category?.id ?? null, unitPrice: i.price, fullPrice: off > 0 && off < 100 ? i.price / (1 - off / 100) : i.price, qty: i.qty };
+  }), promotions);
+  const cartDeals = useMemo(() => dealsFor(billingItems), [billingItems, promotions, allProducts, dashboardProducts]); // eslint-disable-line react-hooks/exhaustive-deps
   const [searchQuery, setSearchQuery] = useState("");
   const [orderType, setOrderType] = useState<OrderType>("walk-in");
   const [tableNumber, setTableNumber] = useState("");
@@ -450,9 +465,10 @@ export default function AdminPosSection({
     // Capture data
     const itemsToProcess = [...billingItems];
     const subtotal = itemsToProcess.reduce((sum, i) => sum + i.price * i.qty, 0);
+    const afterDeals = subtotal - Math.min(dealsFor(itemsToProcess).discount, subtotal);
     const discountNum = parseFloat(discountValue) || 0;
-    const discountAmount = discountType === "percent" ? (subtotal * discountNum) / 100 : Math.min(discountNum, subtotal);
-    const afterDiscount = subtotal - discountAmount;
+    const discountAmount = discountType === "percent" ? (afterDeals * discountNum) / 100 : Math.min(discountNum, afterDeals);
+    const afterDiscount = afterDeals - discountAmount;
     const tax = isTaxEnabled ? (afterDiscount * TAX_RATE) : 0;
     const total = afterDiscount + tax;
 
@@ -696,6 +712,7 @@ export default function AdminPosSection({
               isTableModalOpen={false} 
               setIsTableModalOpen={() => {}} 
               qrImage={qrImage}
+              deals={cartDeals}
             />
           </div>
         </>

@@ -23,7 +23,7 @@ import {
   Image as ImageIcon, ChevronDown, ChevronUp, Store, Palette, Share2,
   Globe, Facebook, Instagram, Send, Youtube, Twitter, Linkedin,
   Check, List, Pencil, ExternalLink, QrCode, ChevronLeft, ChevronRight,
-  Info, Loader2, Clock, Lock, MoreVertical, Hash, ClipboardList, ShoppingCart, Activity, Package, Sparkles, Users, Layers, DollarSign, Armchair
+  Info, Loader2, Clock, Lock, MoreVertical, Hash, ClipboardList, ShoppingCart, Activity, Package, Sparkles, Users, Layers, DollarSign, Armchair, Megaphone
 } from 'lucide-react'; 
 
 import LazyImage from "@/components/ui/LazyImage";
@@ -54,6 +54,7 @@ import TeamTab from './tabs/TeamTab';
 import ToppingsTab from './tabs/ToppingsTab';
 import MenuTab from './tabs/MenuTab';
 import SettingsTab from './tabs/SettingsTab'; 
+import CampaignsTab from './tabs/CampaignsTab';
 import { useSettingsManager } from './hooks/useSettingsManager';
 
 export interface Category { id: string; name: string; name_kh?: string | null; name_zh?: string | null; sortOrder: number; discount?: number; isDrink?: boolean; } 
@@ -68,17 +69,17 @@ const allDesigns = ['design1', 'design2', 'design3', 'design4', 'design5', 'desi
 
 const getValidImage = (img?: string | null) => (!img || img === 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c') ? PLACEHOLDER_IMAGE : img;
 
-interface AdminDashboardProps { shopId: string; categories: Category[]; products: Product[]; settings: ShopSettings; shopSlug: string; banners?: Banner[]; shopPlan?: string; planLimits?: any; callStaffEnabled?: boolean; telegramChatId?: string | null; staffCallTopicId?: string | null; newOrderTopicId?: string | null; telegramNotificationsEnabled?: boolean; featCampaign?: boolean; featPos?: boolean; userEmail?: string; userRole?: string; orders?: any[]; ingredients?: any[]; stockLogs?: any[]; toppings?: Topping[]; }
+interface AdminDashboardProps { shopId: string; categories: Category[]; products: Product[]; settings: ShopSettings; shopSlug: string; banners?: Banner[]; shopPlan?: string; planLimits?: any; callStaffEnabled?: boolean; telegramChatId?: string | null; staffCallTopicId?: string | null; newOrderTopicId?: string | null; telegramNotificationsEnabled?: boolean; featCampaign?: boolean; featPos?: boolean; userEmail?: string; userRole?: string; orders?: any[]; ingredients?: any[]; stockLogs?: any[]; toppings?: Topping[]; promotions?: any[]; }
 type OptimisticAction<T> = | { type: 'add'; payload: T } | { type: 'update'; payload: T } | { type: 'delete'; payload: string } | { type: 'set'; payload: T[] };
 type OptimisticBannerAction = | { type: 'add'; payload: Banner } | { type: 'delete'; payload: string } | { type: 'set'; payload: Banner[] };
 interface PendingDelete { productId: string; productSnapshot: Product; name: string; actionFormData: FormData; timeoutId: NodeJS.Timeout; intervalId: NodeJS.Timeout; expiresAt: number; timeLeft: number; }
 
-export default function AdminDashboard({ shopId, categories, products: initialProducts, settings, shopSlug, banners = [], shopPlan, planLimits, callStaffEnabled = true, telegramChatId, staffCallTopicId, newOrderTopicId, telegramNotificationsEnabled = false, featCampaign = false, featPos = false, userEmail = "admin@scandine.xyz", userRole = "OWNER", orders = [], ingredients = [], stockLogs = [], toppings = [] }: AdminDashboardProps) {
+export default function AdminDashboard({ shopId, categories, products: initialProducts, settings, shopSlug, banners = [], shopPlan, planLimits, callStaffEnabled = true, telegramChatId, staffCallTopicId, newOrderTopicId, telegramNotificationsEnabled = false, featCampaign = false, featPos = false, userEmail = "admin@scandine.xyz", userRole = "OWNER", orders = [], ingredients = [], stockLogs = [], toppings = [], promotions = [] }: AdminDashboardProps) {
   
   const { shift, requireShift, initiateCloseShift } = useShift();
 
   const [deletedItemIds, setDeletedItemIds] = useState<string[]>([]);
-  const [activeTab, setActiveTab] = useState<'overview' | 'menu' | 'categories' | 'toppings' | 'inventory' | 'tables' | 'qr' | 'orders' | 'settings' | 'pos' | 'team'>(featPos ? 'overview' : 'menu');
+  const [activeTab, setActiveTab] = useState<'overview' | 'menu' | 'categories' | 'toppings' | 'inventory' | 'tables' | 'qr' | 'orders' | 'settings' | 'pos' | 'team' | 'campaigns'>(featPos ? 'overview' : 'menu');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('grid'); 
   const [isFormOpen, setIsFormOpen] = useState(false); 
   const [isCatFormOpen, setIsCatFormOpen] = useState(false); 
@@ -686,6 +687,7 @@ export default function AdminDashboard({ shopId, categories, products: initialPr
                 <NavItem id="menu" icon={LayoutGrid} label="Menu" />
                 <NavItem id="categories" icon={List} label="Categories" />
                 <NavItem id="toppings" icon={Layers} label="Toppings" />
+                <NavItem id="campaigns" icon={Megaphone} label="Campaigns" />
                 {featPos && <NavItem id="inventory" icon={Package} label="Inventory" />}
                 {featPos && <NavItem id="team" icon={Users} label="Staff & Team" />}
                 {!isFreePlan && <NavItem id="qr" icon={QrCode} label="QR Codes" />}
@@ -727,6 +729,8 @@ export default function AdminDashboard({ shopId, categories, products: initialPr
                 printerUrl={settingsState.printerUrl} 
                 toppings={optToppings}
                 qrImage={settings?.qrImage}
+                promotions={featCampaign ? promotions : []}
+                allProducts={optProducts}
               />
             </OrderProvider>
           </ToastProvider>
@@ -784,6 +788,7 @@ export default function AdminDashboard({ shopId, categories, products: initialPr
 
         {isAdmin && <div className={`${activeTab === 'toppings' ? 'block animate-in fade-in duration-300' : 'hidden'} print:hidden`}><ToppingsTab toppings={optToppings} onAddTopping={() => setIsToppingFormOpen(true)} onEditTopping={(topping) => { setEditingTopping(topping); setIsToppingFormOpen(true); }} onDeleteTopping={(id, name) => { const fd = new FormData(); fd.append('id', id); confirmDelete('topping', id, name, fd); }} /></div>}
         {!isFreePlan && <div className={`${activeTab === 'tables' ? 'block animate-in fade-in duration-300' : 'hidden'} pb-12 print:hidden`}><TablesLivePanel canManage={isAdmin} onManage={() => handleTabClick('qr')} shopName={settings?.name || "Shop"} printerUrl={settingsState.printerUrl} qrImage={settings?.qrImage} printMode={(settings as any)?.printMode || "legacy"} onBrowserPrint={(o) => { setReceiptToPrint(o); setTimeout(() => window.print(), 300); }} /></div>}
+        {isAdmin && <div className={`${activeTab === 'campaigns' ? 'block animate-in fade-in duration-300' : 'hidden'} print:hidden`}><CampaignsTab initialPromotions={promotions} categories={sortedCategories.map((c) => ({ id: c.id, name: c.name }))} products={optProducts.map((p) => ({ id: p.id, name: p.name }))} featCampaign={featCampaign} /></div>}
         {!isFreePlan && isAdmin && <div className={`${activeTab === 'qr' ? 'block animate-in fade-in duration-300' : 'hidden'} pb-12 print:hidden`}><TableManager shopId={shopId} shopSlug={shopSlug} /></div>}
 
         {isAdmin && (

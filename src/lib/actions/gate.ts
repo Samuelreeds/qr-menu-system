@@ -8,6 +8,7 @@ import { prisma } from '@/lib/prisma';
 import { getShopLimitsAndFeatures } from '@/lib/shop-guard';
 import { placeGateOrder, readGateOrderStatus } from '@/lib/gate-orders';
 import { notifyGateOrder } from '@/lib/gate-telegram';
+import { loadShopPromotions } from '@/lib/promotions-server';
 import { getActiveShopId } from './_shared';
 import { checkIsAdmin } from './auth';
 
@@ -19,13 +20,14 @@ async function gateFeatures(shopId: string) {
 /** Public: a customer sends their order from the gate page (phone) or a table QR (tableId). */
 export async function submitGateOrder(input: { slug: string; items: unknown; phone?: unknown; tableId?: unknown }) {
   try {
-    const res = await placeGateOrder(prisma, input, { features: gateFeatures });
+    // the plan check is done by gateFeatures (campaignDiscounts), so the loader skips it
+    const res = await placeGateOrder(prisma, input, { features: gateFeatures, promotions: (shopId) => loadShopPromotions(shopId, { checkPlan: false }) });
     if (!res.success) return res;
     revalidatePath('/admin');
     // Telegram alert after the reply, so the customer does not wait for it
     after(() => notifyGateOrder(res.shopId, { orderNumber: res.orderNumber, phone: res.phone, tableLabel: res.tableLabel, total: res.total, createdAt: res.createdAt, items: res.items }));
     // only what the customer's phone needs
-    return { success: true as const, orderId: res.orderId, orderNumber: res.orderNumber, token: res.token, shopSlug: res.shopSlug, total: res.total };
+    return { success: true as const, orderId: res.orderId, orderNumber: res.orderNumber, token: res.token, shopSlug: res.shopSlug, total: res.total, discount: res.discount, deals: res.deals };
   } catch (error) {
     console.error('Gate order failed', error);
     return { success: false as const, code: 'SERVER_ERROR', error: 'Your order could not be sent. Please try again or order at the window.' };

@@ -12,6 +12,7 @@
     "start": "next start",
     "lint": "eslint",
     "test:telegram": "node --import tsx --test tests/telegram/reports.test.mts",
+    "test:promotions": "node --import tsx --test tests/promotions/promotions.test.mts",
     "test:gate": "node --import tsx --test tests/gate/gate-orders.test.mts",
     "test:tables": "node --import tsx --test tests/tables/table-board.test.mts",
     "test:desktop-update": "node --import tsx --test tests/desktop-update/desktop-update.test.mts"

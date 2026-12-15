@@ -6,6 +6,7 @@ import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { getShopLimitsAndFeatures } from '@/lib/shop-guard';
 import { isExpiredDemo } from '@/lib/demo';
+import { loadShopPromotions } from '@/lib/promotions-server';
 
 export async function loadShopMenu(slug: string, tableId?: string) {
   // Use findFirst with OR to support both the new slug and legacy shop IDs
@@ -138,6 +139,17 @@ export async function loadShopMenu(slug: string, tableId?: string) {
     .slice(0, effectiveMaxBanners)
     .map((b: any) => ({ id: b.id, image: b.image, sortOrder: b.sortOrder }));
 
+  // Campaign deals (automatic). Customers see the same offers the shop advertises; the server
+  // recomputes them when the order is sent (src/lib/gate-orders.ts).
+  const promotions = canUseCampaign
+    ? (await loadShopPromotions(shop.id as string, { checkPlan: false })).map((p: any) => ({
+        id: p.id, name: p.name, type: p.type, active: p.active, scope: p.scope, targetIds: p.targetIds,
+        buyQty: p.buyQty, getQty: p.getQty, minQty: p.minQty, discountType: p.discountType, discountValue: p.discountValue, minSpend: p.minSpend,
+        startsAt: p.startsAt ? new Date(p.startsAt).toISOString() : null, endsAt: p.endsAt ? new Date(p.endsAt).toISOString() : null,
+        days: p.days, startTime: p.startTime ?? null, endTime: p.endTime ?? null,
+      }))
+    : [];
+
   return {
     shop: { id: shop.id as string, slug: shop.slug as string },
     settings: formattedSettings,
@@ -146,6 +158,7 @@ export async function loadShopMenu(slug: string, tableId?: string) {
     banners: formattedBanners,
     multiLanguageEnabled,
     canUseCampaign,
+    promotions,
     isStaffCallActive,
     tableContext,
     gateOrderingOpen,

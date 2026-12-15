@@ -112,6 +112,7 @@ model Shop {
   stockLogs   StockLog[]
   desktopDevices DesktopDevice[]
   telegramReportDeliveries TelegramReportDelivery[]
+  promotions Promotion[]
 }
 
 model ShopUser {
@@ -576,5 +577,34 @@ model TelegramReportDelivery {
   updatedAt DateTime @updatedAt
 
   @@unique([shopId, userId, kind, periodKey])
+  @@index([shopId])
+}
+
+// --- CAMPAIGN DEALS (automatic promotions; see src/lib/promotions.ts) ---
+// Applied when a cart qualifies, in the QR menu, the web POS and the desktop POS.
+// targetIds / days are JSON text (same columns on the desktop's SQLite copy).
+model Promotion {
+  id            String    @id @default(cuid())
+  shopId        String
+  shop          Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  name          String
+  type          String    // BUY_X_GET_Y | BUY_N_DISCOUNT | SPEND_DISCOUNT
+  active        Boolean   @default(true)
+  scope         String    @default("ALL") // ALL | CATEGORY | PRODUCTS
+  targetIds     String    @default("[]")  // category or product ids (JSON)
+  buyQty        Int       @default(1)
+  getQty        Int       @default(1)
+  minQty        Int       @default(2)
+  discountType  String    @default("PERCENT") // PERCENT | FIXED
+  discountValue Float     @default(0)
+  minSpend      Float     @default(0)
+  startsAt      DateTime?
+  endsAt        DateTime?
+  days          String    @default("[]")  // weekdays 0-6 (JSON); empty = every day
+  startTime     String?   // "HH:MM" shop time
+  endTime       String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
   @@index([shopId])
 }

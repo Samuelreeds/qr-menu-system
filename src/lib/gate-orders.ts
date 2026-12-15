@@ -9,6 +9,7 @@
 //
 // Pure functions over a Prisma-shaped client (`db`) so they can be tested without a database.
 import crypto from 'node:crypto';
+import { applyPromotions } from './promotions';
 
 export const GATE_SOURCE = 'GATE';
 /** Orders customers place themselves from a table's QR code. */
@@ -101,11 +102,15 @@ export type PlaceGateOrderInput = { slug: string; items: unknown; phone?: unknow
 export type PlaceGateOrderDeps = {
   /** Plan features of the shop: whether gate ordering is allowed and whether campaign discounts apply. */
   features: (shopId: string) => Promise<{ orderFromGate: boolean; campaignDiscounts: boolean }>;
+  /** The shop's campaign deals (src/lib/promotions.ts); only used when campaign discounts apply. */
+  promotions?: (shopId: string) => Promise<any[]>;
   now?: () => Date;
   token?: () => string;
 };
 export type PlaceGateOrderResult =
   | { success: true; orderId: string; orderNumber: string; token: string; shopSlug: string; total: number; shopId: string; phone: string; createdAt: Date;
+      /** campaign deal savings already taken off `total`, and the deal names */
+      discount: number; deals: string[];
       source: string; tableLabel: string | null;
       items: { name: string; size: string | null; quantity: number; price: number }[] }
   | GateFailure;
@@ -156,6 +161,7 @@ export async function placeGateOrder(db: Db, input: PlaceGateOrderInput, deps: P
   const byId = new Map<string, any>(products.map((p: any) => [p.id, p]));
 
   const items: { productId: string; name: string; price: number; quantity: number; notes: string | null; customization: any }[] = [];
+  const promoLines: { key: string; productId: string; categoryId: string | null; unitPrice: number; fullPrice: number; qty: number }[] = [];
   for (const line of cart) {
     const p = byId.get(line.productId);
     if (!p) return fail('ITEM_UNAVAILABLE', 'An item in your order is no longer on the menu. Please remove it and try again.');
@@ -169,11 +175,17 @@ export async function placeGateOrder(db: Db, input: PlaceGateOrderInput, deps: P
       unit = Number(v.price) || 0;
       size = v.name;
     }
+    const full = unit;
     const discount = features.campaignDiscounts ? (p.discount > 0 ? p.discount : (p.category?.discount || 0)) : 0;
     if (discount > 0) unit = unit * (1 - discount / 100);
+    promoLines.push({ key: String(promoLines.length), productId: p.id, categoryId: p.categoryId ?? null, unitPrice: cents(unit), fullPrice: cents(full), qty: line.qty });
     items.push({ productId: p.id, name: p.name, price: cents(unit), quantity: line.qty, notes: line.notes, customization: size ? { size } : null });
   }
   const subtotal = cents(items.reduce((s, i) => s + i.price * i.quantity, 0));
+  // campaign deals (best deal only; see src/lib/promotions.ts)
+  const deals = features.campaignDiscounts && deps.promotions ? applyPromotions(promoLines, await deps.promotions(shop.id), now) : null;
+  const promoDiscount = cents(Math.min(subtotal, deals?.discount || 0));
+  const total = cents(subtotal - promoDiscount);
 
   const todayCount = await db.order.count({ where: { shopId: shop.id, source, createdAt: { gte: shopDayStart(now) } } });
   const orderNumber = `${tableId ? 'TB' : 'G'}-${String(todayCount + 1).padStart(3, '0')}`;
@@ -183,7 +195,7 @@ export async function placeGateOrder(db: Db, input: PlaceGateOrderInput, deps: P
     const created = await tx.order.create({
       data: {
         shopId: shop.id, orderNumber, orderType: tableId ? 'TABLE' : 'TAKEAWAY', tableNumber: tableLabel, source, customerPhone: phone, publicToken: token,
-        subtotal, discount: 0, tax: 0, total: subtotal, currency: 'USD', amountReceived: 0, changeAmount: 0,
+        subtotal, discount: promoDiscount, promoCode: promoDiscount > 0 ? deals!.label : null, tax: 0, total, currency: 'USD', amountReceived: 0, changeAmount: 0,
         paymentMethod: 'CASH', status: 'PENDING', isPaid: false, createdAt: now,
         items: { create: items.map((i) => ({ ...i, customization: i.customization ?? undefined })) },
       },
@@ -204,7 +216,8 @@ export async function placeGateOrder(db: Db, input: PlaceGateOrderInput, deps: P
   });
 
   return {
-    success: true, orderId: order.id, orderNumber, token, shopSlug: shop.slug, total: subtotal, shopId: shop.id, phone: phone || '', createdAt: now,
+    success: true, orderId: order.id, orderNumber, token, shopSlug: shop.slug, total, shopId: shop.id, phone: phone || '', createdAt: now,
+    discount: promoDiscount, deals: promoDiscount > 0 ? deals!.applied.map((a) => a.name) : [],
     source, tableLabel,
     items: items.map((i) => ({ name: i.name, size: i.customization?.size ?? null, quantity: i.quantity, price: i.price })),
   };

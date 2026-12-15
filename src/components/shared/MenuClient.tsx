@@ -12,6 +12,7 @@ import { Menu, X, Star, Bell, Loader2, CheckCircle, QrCode, Minus, Plus } from '
 import { requestStaffAssistance } from "@/lib/staff-actions";
 import GateOrderPanel from '@/components/shared/gate/GateOrderPanel';
 import { useGateCart } from '@/components/shared/gate/useGateCart';
+import { applyPromotions } from '@/lib/promotions';
 
 const PLACEHOLDER_IMAGE = 'data:image/svg+xml;charset=utf-8,%3Csvg xmlns%3D"http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg" width%3D"400" height%3D"400" viewBox%3D"0 0 400 400"%3E%3Crect width%3D"400" height%3D"400" fill%3D"%23f3f4f6"%2F%3E%3Ctext x%3D"50%25" y%3D"50%25" dominant-baseline%3D"middle" text-anchor%3D"middle" font-family%3D"sans-serif" font-size%3D"48" font-weight%3D"bold" fill%3D"%239ca3af"%3EN%2FA%3C%2Ftext%3E%3C%2Fsvg%3E';
 const getValidImage = (img?: string | null) => (!img || img === 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c') ? PLACEHOLDER_IMAGE : img;
@@ -86,6 +87,8 @@ interface MenuClientProps {
   /** Set on the gate page (/{slug}/gate): customers can build an order and send it. */
   /** Customer ordering: from the gate (slug only) or from a table QR (with tableId / tableLabel). */
   gateOrdering?: { slug: string; tableId?: string | null; tableLabel?: string | null } | null;
+  /** Campaign deals (src/lib/promotions.ts); applied automatically to the customer's order. */
+  promotions?: any[];
 }
 
 const BannerImage = ({ b, i, currentBanner }: { b: Banner; i: number; currentBanner: number }) => {
@@ -115,7 +118,7 @@ const BannerImage = ({ b, i, currentBanner }: { b: Banner; i: number; currentBan
 
 export default function MenuClient({ 
   initialProducts: rawProducts, categories, shopSettings, banners = [], multiLanguageEnabled = false,
-  featCampaign = false, isStaffCallActive = false, tableContext, shopId, shopSlug, gateOrdering = null
+  featCampaign = false, isStaffCallActive = false, tableContext, shopId, shopSlug, gateOrdering = null, promotions = []
 }: MenuClientProps) {
   
   const initialProducts = useMemo(() => {
@@ -144,6 +147,16 @@ export default function MenuClient({
   const [addQty, setAddQty] = useState(1);
   // a table's cart is kept apart from the gate's and from other tables'
   const gateCart = useGateCart(gateOrdering ? (gateOrdering.tableId ? `${gateOrdering.slug}:table:${gateOrdering.tableId}` : gateOrdering.slug) : '');
+  // deal preview for the customer's order, priced the way the server prices it (gate-orders.ts)
+  const gateDeals = useMemo(() => {
+    if (!featCampaign || !promotions.length || !gateCart.items.length) return null;
+    const byId = new Map(rawProducts.map((p) => [p.id, p]));
+    return applyPromotions(gateCart.items.map((i) => {
+      const p = byId.get(i.productId);
+      const v = p?.variants?.find((x) => x.name === i.variant);
+      return { key: i.key, productId: i.productId, categoryId: p?.categoryId ?? null, unitPrice: i.unitPrice, fullPrice: Math.max(i.unitPrice, v ? v.price : (p?.price ?? i.unitPrice)), qty: i.qty };
+    }), promotions);
+  }, [featCampaign, promotions, gateCart.items, rawProducts]);
   const [currentBanner, setCurrentBanner] = useState(0);
   
   const [callState, setCallState] = useState<'IDLE' | 'CONFIRM' | 'LOADING' | 'SUCCESS' | 'ERROR'>('IDLE');
@@ -744,7 +757,7 @@ export default function MenuClient({
         </div>
       )}
 
-      {gateOrdering ? <GateOrderPanel slug={gateOrdering.slug} tableId={gateOrdering.tableId || null} tableLabel={gateOrdering.tableLabel || null} cart={gateCart} themeColor={themeColor} /> : <CartFloat themeColor={themeColor} />}
+      {gateOrdering ? <GateOrderPanel slug={gateOrdering.slug} tableId={gateOrdering.tableId || null} tableLabel={gateOrdering.tableLabel || null} cart={gateCart} themeColor={themeColor} deals={gateDeals} /> : <CartFloat themeColor={themeColor} />}
     </main>
   );
 }

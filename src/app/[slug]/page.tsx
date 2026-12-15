@@ -38,6 +38,7 @@ export default async function ShopMenuPage({
         banners={menu.banners}
         multiLanguageEnabled={menu.multiLanguageEnabled}
         featCampaign={menu.canUseCampaign}
+        promotions={menu.promotions}
         isStaffCallActive={menu.isStaffCallActive}
         tableContext={menu.tableContext}
         shopId={menu.shop.id}

@@ -76,7 +76,8 @@ export default async function AdminPage() {
     dbPlan,
     orders,
     ingredients,
-    toppings
+    toppings,
+    promotions
   ] = await Promise.all([
     getShopPlanState(shopId),
     getShopLimitsAndFeatures(shopId),
@@ -116,7 +117,9 @@ export default async function AdminPage() {
     (prisma as any).topping.findMany({
       where: { shopId },
       orderBy: { name: 'asc' }
-    })
+    }),
+    // Campaign deals (Admin → Campaigns). [] before the Promotion table exists.
+    (prisma as any).promotion.findMany({ where: { shopId }, orderBy: { createdAt: 'desc' } }).catch(() => [])
   ]);
 
   const rawPlanId = planState?.plan as string;
@@ -198,6 +201,7 @@ export default async function AdminPage() {
         orders={orders}
         ingredients={ingredients}
         toppings={toppings} 
+        promotions={(promotions as any[]).map((p) => ({ ...p, startsAt: p.startsAt ? new Date(p.startsAt).toISOString() : null, endsAt: p.endsAt ? new Date(p.endsAt).toISOString() : null, createdAt: undefined, updatedAt: undefined }))}
       />
     </ShiftProvider>
   );

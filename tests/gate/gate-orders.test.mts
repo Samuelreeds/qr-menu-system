@@ -264,3 +264,24 @@ test('Telegram message for a table order names the table, no phone line', () => 
   assert.doesNotMatch(msg, /📞/);
   assert.match(msg, /Total: \$3\.50/);
 });
+
+test('campaign deals: Buy 1 get 1 free is taken off the order total; none without the plan feature', async () => {
+  const b1g1 = { id: 'promo1', name: 'B1G1 Latte', type: 'BUY_X_GET_Y', active: true, scope: 'PRODUCTS', targetIds: '["latte"]', buyQty: 1, getQty: 1 };
+  const withDeals = (features = { orderFromGate: true, campaignDiscounts: true }) => ({ ...deps(features), promotions: async () => [b1g1] });
+  const { db, orders } = makeDb();
+  const res: any = await placeGateOrder(db, { slug: 'hum', phone: '012345678', items: [latte('Iced', 2), { productId: 'soda', qty: 1, variant: null }] }, withDeals());
+  assert.equal(res.success, true);
+  // 2 iced lattes (1 free) + soda 1.40 = 4.90 - 1.75
+  assert.equal(orders[0].subtotal, 4.9);
+  assert.equal(orders[0].discount, 1.75);
+  assert.equal(orders[0].total, 3.15);
+  assert.equal(orders[0].promoCode, 'B1G1 Latte');
+  assert.equal(res.total, 3.15);
+  assert.deepEqual(res.deals, ['B1G1 Latte']);
+
+  const off = makeDb();
+  const r2: any = await placeGateOrder(off.db, { slug: 'hum', phone: '012345679', items: [latte('Iced', 2)] }, withDeals({ orderFromGate: true, campaignDiscounts: false }));
+  assert.equal(r2.discount, 0);
+  assert.equal(off.orders[0].total, 3.5);
+  assert.equal(off.orders[0].promoCode, null);
+});

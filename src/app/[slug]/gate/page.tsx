@@ -40,6 +40,7 @@ export default async function GateOrderPage({ params }: { params: Promise<{ slug
         banners={menu.banners}
         multiLanguageEnabled={menu.multiLanguageEnabled}
         featCampaign={menu.canUseCampaign}
+        promotions={menu.promotions}
         isStaffCallActive={false}
         tableContext={noTable}
         shopId={menu.shop.id}

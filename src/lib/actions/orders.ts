@@ -8,6 +8,8 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/app/api/auth/[...nextauth]/route';
 import { getActiveShopId } from './_shared';
 import { checkIsAdmin } from './auth';
+import { applyPromotions } from '@/lib/promotions';
+import { loadShopPromotions } from '@/lib/promotions-server';
 
 export async function createPosOrder(data: {
   shopId: string;
@@ -47,6 +49,7 @@ export async function createPosOrder(data: {
     });
 
     let secureSubtotal = 0;
+    const promoLines: { key: string; productId: string; categoryId: string | null; unitPrice: number; fullPrice: number; qty: number }[] = [];
     const orderItemsData = data.items.map(clientItem => {
       const realProd = realProducts.find(p => p.id === clientItem.productId);
       if (!realProd) throw new Error(`Product ${clientItem.name} not found.`);
@@ -57,6 +60,7 @@ export async function createPosOrder(data: {
         itemPrice = itemPrice * (1 - effectiveDiscount / 100);
       }
       secureSubtotal += (itemPrice * clientItem.qty);
+      promoLines.push({ key: String(promoLines.length), productId: realProd.id, categoryId: realProd.categoryId ?? null, unitPrice: itemPrice, fullPrice: realProd.price, qty: clientItem.qty });
 
       return {
         productId: realProd.id,
@@ -68,7 +72,10 @@ export async function createPosOrder(data: {
       };
     });
 
-    const secureDiscount = Math.min(data.discount, secureSubtotal);
+    // campaign deals (automatic, best deal only) + the cashier's own discount on what is left
+    const deals = applyPromotions(promoLines, await loadShopPromotions(data.shopId));
+    const manualDiscount = Number.isFinite(data.discount) && data.discount > 0 ? data.discount : 0;
+    const secureDiscount = Math.min(deals.discount + manualDiscount, secureSubtotal);
     const afterDiscount = secureSubtotal - secureDiscount;
     const secureTax = data.isTaxEnabled ? (afterDiscount * 0.1) : 0; 
     const secureTotal = afterDiscount + secureTax;
@@ -88,7 +95,7 @@ export async function createPosOrder(data: {
            deliveryAgent: data.deliveryAgent,
            subtotal: secureSubtotal,
            discount: secureDiscount,
-           promoCode: data.promoCode,
+           promoCode: deals.discount > 0 ? deals.label : data.promoCode,
            tax: secureTax,
            total: secureTotal,
            currency: data.currency || "USD",

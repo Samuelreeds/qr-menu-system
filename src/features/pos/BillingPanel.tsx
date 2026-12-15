@@ -12,13 +12,15 @@ const EXCHANGE_RATE = 4000;
 export default function BillingPanel({ 
   items, onRemove, onQtyChange, orderType, setOrderType, tableNumber, 
   setTableNumber, onProceedToConfirm, isSavingOrder, userEmail, 
-  userRole, onCloseMobile, isTableModalOpen, setIsTableModalOpen, qrImage 
+  userRole, onCloseMobile, isTableModalOpen, setIsTableModalOpen, qrImage, deals 
 }: { 
   items: BillingItem[]; onRemove: (id: string) => void; onQtyChange: (id: string, delta: number) => void; 
   orderType: OrderType; setOrderType: (t: OrderType) => void; tableNumber: string; setTableNumber: (t: string) => void; 
   onProceedToConfirm: (paymentMethod: string, deliveryAgent: string, promoCode: string, discountType: string, discountValue: string, isTaxEnabled: boolean, currency: string, amountReceived: number, changeAmount: number, shouldPrint: boolean) => void; 
   isSavingOrder?: boolean; userEmail?: string; userRole?: string; onCloseMobile?: () => void; 
   isTableModalOpen: boolean; setIsTableModalOpen: (b: boolean) => void; qrImage?: string | null; 
+  /** Automatic campaign deals for this cart (preview; the server recomputes them). */
+  deals?: { discount: number; applied: { id: string; name: string; amount: number }[] };
 }) {
   const [deliveryAgent, setDeliveryAgent] = useState("");
   const [promoCode, setPromoCode] = useState("");
@@ -62,9 +64,12 @@ export default function BillingPanel({
   };
 
   const subtotal = items.reduce((sum, i) => sum + i.price * i.qty, 0);
+  // campaign deals come off first; the cashier's discount applies to what is left
+  const dealAmount = Math.min(deals?.discount || 0, subtotal);
+  const afterDeals = subtotal - dealAmount;
   const discountNum = parseFloat(discountValue) || 0;
-  const discountAmount = discountType === "percent" ? (subtotal * discountNum) / 100 : Math.min(discountNum, subtotal);
-  const afterDiscount = subtotal - discountAmount;
+  const discountAmount = discountType === "percent" ? (afterDeals * discountNum) / 100 : Math.min(discountNum, afterDeals);
+  const afterDiscount = afterDeals - discountAmount;
   const tax = isTaxEnabled ? (afterDiscount * TAX_RATE) : 0;
   const total = Number((afterDiscount + tax).toFixed(2));
 
@@ -242,6 +247,7 @@ export default function BillingPanel({
 
         <div className="p-3 sm:p-4 space-y-2 sm:space-y-3 border-b border-gray-100 min-w-0">
           <div className="flex justify-between text-[11px] sm:text-xs min-w-0"><span className="text-gray-500 font-bold truncate pr-2">Subtotal</span><span className="font-black text-gray-900 shrink-0">${subtotal.toFixed(2)}</span></div>
+          {dealAmount > 0 && deals!.applied.map((d) => <div key={d.id} className="flex justify-between text-[11px] sm:text-xs min-w-0"><span className="text-emerald-600 font-bold truncate pr-2">Deal: {d.name}</span><span className="font-black text-emerald-600 shrink-0">-${d.amount.toFixed(2)}</span></div>)}
           {discountAmount > 0 && <div className="flex justify-between text-[11px] sm:text-xs min-w-0"><span className="text-red-500 font-bold truncate pr-2">Discount ({discountType === 'percent' ? `${discountValue}%` : `$${discountValue}`})</span><span className="font-black text-red-600 shrink-0">-${discountAmount.toFixed(2)}</span></div>}
           
           <div className="flex justify-between items-center text-[11px] sm:text-xs min-w-0">

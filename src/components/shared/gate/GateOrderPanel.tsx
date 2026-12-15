@@ -8,9 +8,13 @@ import { ShoppingBag, ChevronRight, X, Minus, Plus, Loader2, Phone, Clock } from
 import { submitGateOrder } from '@/lib/actions';
 import { phoneKey, type GateCart } from './useGateCart';
 
-export default function GateOrderPanel({ slug, cart, themeColor, tableId = null, tableLabel = null }: {
+export default function GateOrderPanel({ slug, cart, themeColor, tableId = null, tableLabel = null, deals = null }: {
   slug: string; cart: GateCart; themeColor: string; tableId?: string | null; tableLabel?: string | null;
+  /** campaign deals preview; the server works out the real discount */
+  deals?: { discount: number; applied: { id: string; name: string; amount: number }[] } | null;
 }) {
+  const dealOff = Math.min(deals?.discount || 0, cart.totals.total);
+  const payTotal = Math.round((cart.totals.total - dealOff) * 100) / 100;
   const atTable = !!tableId;
   const router = useRouter();
   const [sheetOpen, setOpen] = useState(false);
@@ -78,7 +82,7 @@ export default function GateOrderPanel({ slug, cart, themeColor, tableId = null,
               </span>
             </span>
             <span className="flex items-center gap-3">
-              <span className="font-bold text-xl">${cart.totals.total.toFixed(2)}</span>
+              <span className="font-bold text-xl">${payTotal.toFixed(2)}</span>
               <span className="text-white p-2 rounded-full" style={{ backgroundColor: themeColor }}><ChevronRight size={22} /></span>
             </span>
           </button>
@@ -124,9 +128,19 @@ export default function GateOrderPanel({ slug, cart, themeColor, tableId = null,
                 <span className="block text-xs text-gray-500 mt-1.5">We only use it to reach you about this order.</span>
               </label>}
 
+              {dealOff > 0 && <div className="space-y-1">
+                {deals!.applied.map((d) => (
+                  <div key={d.id} className="flex items-center justify-between text-sm font-bold text-emerald-700">
+                    <span className="truncate pr-2">🎉 {d.name}</span><span className="shrink-0">-${d.amount.toFixed(2)}</span>
+                  </div>
+                ))}
+              </div>}
               <div className="flex items-center justify-between">
                 <span className="font-bold text-gray-700">Total</span>
-                <span className="text-2xl font-extrabold" style={{ color: themeColor }}>${cart.totals.total.toFixed(2)}</span>
+                <span className="flex items-baseline gap-2">
+                  {dealOff > 0 && <span className="text-sm font-bold text-gray-400 line-through">${cart.totals.total.toFixed(2)}</span>}
+                  <span className="text-2xl font-extrabold" style={{ color: themeColor }}>${payTotal.toFixed(2)}</span>
+                </span>
               </div>
               <p className="text-xs font-medium text-gray-500 -mt-2">{atTable ? 'We bring it to your table. Pay at the counter when you are done.' : 'Pay at the window when you collect your order.'}</p>
 
