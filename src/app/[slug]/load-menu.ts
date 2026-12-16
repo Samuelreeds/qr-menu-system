@@ -7,6 +7,7 @@ import { prisma } from '@/lib/prisma';
 import { getShopLimitsAndFeatures } from '@/lib/shop-guard';
 import { isExpiredDemo } from '@/lib/demo';
 import { loadShopPromotions } from '@/lib/promotions-server';
+import { loadMenuPairings } from '@/lib/menu-suggestions-server';
 
 export async function loadShopMenu(slug: string, tableId?: string) {
   // Use findFirst with OR to support both the new slug and legacy shop IDs
@@ -110,6 +111,7 @@ export async function loadShopMenu(slug: string, tableId?: string) {
     name_kh: cat.name_kh || null,
     name_zh: cat.name_zh || null,
     discount: cat.discount || 0,
+    isDrink: !!cat.isDrink,
   }));
 
   // Products' categories come from the shop's own category list, already loaded above.
@@ -150,6 +152,11 @@ export async function loadShopMenu(slug: string, tableId?: string) {
       }))
     : [];
 
+  // "Goes well with" suggestions, only where customers can order (gate QR / table QR)
+  const pairings = gateOrderingOpen || tableOrderingOpen
+    ? await loadMenuPairings(shop.id as string, new Set<string>(formattedProducts.map((p: any) => p.id)))
+    : {};
+
   return {
     shop: { id: shop.id as string, slug: shop.slug as string },
     settings: formattedSettings,
@@ -159,6 +166,7 @@ export async function loadShopMenu(slug: string, tableId?: string) {
     multiLanguageEnabled,
     canUseCampaign,
     promotions,
+    pairings,
     isStaffCallActive,
     tableContext,
     gateOrderingOpen,

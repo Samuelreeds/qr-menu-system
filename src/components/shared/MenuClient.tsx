@@ -8,11 +8,12 @@ import FoodCard from '@/components/shared/FoodCard';
 import ShopInfoModal from '@/components/shared/ShopInfoModal';
 import CartFloat from '@/components/ui/CartFloat'; 
 import { useLanguage } from '@/context/LanguageContext'; 
-import { Menu, X, Star, Bell, Loader2, CheckCircle, QrCode, Minus, Plus } from 'lucide-react';
+import { Menu, X, Star, Bell, Loader2, CheckCircle, QrCode, Minus, Plus, Check } from 'lucide-react';
 import { requestStaffAssistance } from "@/lib/staff-actions";
 import GateOrderPanel from '@/components/shared/gate/GateOrderPanel';
 import { useGateCart } from '@/components/shared/gate/useGateCart';
 import { applyPromotions } from '@/lib/promotions';
+import { suggestFor, type Pairings } from '@/lib/menu-suggestions';
 
 const PLACEHOLDER_IMAGE = 'data:image/svg+xml;charset=utf-8,%3Csvg xmlns%3D"http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg" width%3D"400" height%3D"400" viewBox%3D"0 0 400 400"%3E%3Crect width%3D"400" height%3D"400" fill%3D"%23f3f4f6"%2F%3E%3Ctext x%3D"50%25" y%3D"50%25" dominant-baseline%3D"middle" text-anchor%3D"middle" font-family%3D"sans-serif" font-size%3D"48" font-weight%3D"bold" fill%3D"%239ca3af"%3EN%2FA%3C%2Ftext%3E%3C%2Fsvg%3E';
 const getValidImage = (img?: string | null) => (!img || img === 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c') ? PLACEHOLDER_IMAGE : img;
@@ -71,6 +72,7 @@ interface Category {
   name: string; 
   name_kh?: string | null; 
   name_zh?: string | null; 
+  isDrink?: boolean;
 }
 
 interface MenuClientProps {
@@ -89,6 +91,8 @@ interface MenuClientProps {
   gateOrdering?: { slug: string; tableId?: string | null; tableLabel?: string | null } | null;
   /** Campaign deals (src/lib/promotions.ts); applied automatically to the customer's order. */
   promotions?: any[];
+  /** "Goes well with": items this shop's customers often order together (src/lib/menu-suggestions.ts) */
+  pairings?: Pairings;
 }
 
 const BannerImage = ({ b, i, currentBanner }: { b: Banner; i: number; currentBanner: number }) => {
@@ -118,7 +122,7 @@ const BannerImage = ({ b, i, currentBanner }: { b: Banner; i: number; currentBan
 
 export default function MenuClient({ 
   initialProducts: rawProducts, categories, shopSettings, banners = [], multiLanguageEnabled = false,
-  featCampaign = false, isStaffCallActive = false, tableContext, shopId, shopSlug, gateOrdering = null, promotions = []
+  featCampaign = false, isStaffCallActive = false, tableContext, shopId, shopSlug, gateOrdering = null, promotions = [], pairings
 }: MenuClientProps) {
   
   const initialProducts = useMemo(() => {
@@ -157,6 +161,12 @@ export default function MenuClient({
       return { key: i.key, productId: i.productId, categoryId: p?.categoryId ?? null, unitPrice: i.unitPrice, fullPrice: Math.max(i.unitPrice, v ? v.price : (p?.price ?? i.unitPrice)), qty: i.qty };
     }), promotions);
   }, [featCampaign, promotions, gateCart.items, rawProducts]);
+  // "Goes well with": shown once per item right after it is added to the order (customer ordering only)
+  const [suggested, setSuggested] = useState<{ forName: string; ids: string[]; added: string[] } | null>(null);
+  const suggestedFor = useRef(new Set<string>());
+  const openedFromSuggestion = useRef(false);
+  const drinkCategoryIds = useMemo(() => new Set(categories.filter((c) => c.isDrink).map((c) => c.id)), [categories]);
+  const productById = useMemo(() => new Map(initialProducts.map((p) => [p.id, p])), [initialProducts]);
   const [currentBanner, setCurrentBanner] = useState(0);
   
   const [callState, setCallState] = useState<'IDLE' | 'CONFIRM' | 'LOADING' | 'SUCCESS' | 'ERROR'>('IDLE');
@@ -274,7 +284,8 @@ export default function MenuClient({
     }
   };
 
-  const handleOpenItem = (item: Product) => {
+  const handleOpenItem = (item: Product, fromSuggestion = false) => {
+    openedFromSuggestion.current = fromSuggestion;
     setSelectedItem(item);
     
     let defaultVariantIndex = 0;
@@ -302,7 +313,35 @@ export default function MenuClient({
       unitPrice: Math.round(activeDiscPrice * 100) / 100,
       qty: addQty,
     });
+    const added = selectedItem;
     setSelectedItem(null);
+    if (openedFromSuggestion.current) {
+      // picked from "Goes well with": tick it there instead of suggesting again
+      openedFromSuggestion.current = false;
+      setSuggested((s) => (s ? { ...s, added: [...s.added, added.id] } : s));
+      return;
+    }
+    if (suggestedFor.current.has(added.id)) return;
+    const ids = suggestFor(added.id, { products: initialProducts, drinkCategoryIds, pairings, exclude: gateCart.items.map((i) => i.productId) });
+    if (!ids.length) return;
+    suggestedFor.current.add(added.id);
+    setSuggested({ forName: localName(added), ids, added: [] });
+  };
+
+  // --- "Goes well with" helpers ---
+  const localName = (p: Product) => (lang === 'kh' ? (p.name_kh || p.name) : (lang === 'zh' && multiLanguageEnabled) ? (p.name_zh || p.name) : p.name);
+  const hasSizes = (p: Product) => !!p.variants && p.variants.length > 0 && !(p.variants.length === 1 && p.variants[0].name === 'Default');
+  /** what the customer pays for one (the smallest size for items with sizes), same rules as the item window */
+  const unitPriceOf = (p: Product) => {
+    const base = hasSizes(p) ? Math.min(...p.variants!.map((v) => v.price)) : (p.variants?.[0]?.price ?? p.price);
+    const catDiscount = typeof p.category === 'object' ? (p.category.discount || 0) : 0;
+    const eff = featCampaign === false ? 0 : ((p.discount || 0) > 0 ? (p.discount || 0) : catDiscount);
+    return eff > 0 ? base * (1 - eff / 100) : base;
+  };
+  const quickAdd = (p: Product) => {
+    if (hasSizes(p)) { handleOpenItem(p, true); return; } // choose the size first
+    gateCart.add({ productId: p.id, variant: null, name: p.name, unitPrice: Math.round(unitPriceOf(p) * 100) / 100, qty: 1 });
+    setSuggested((s) => (s ? { ...s, added: [...s.added, p.id] } : s));
   };
 
   const themeColor = shopSettings?.themeColor || '#5CB85C'; 
@@ -618,6 +657,48 @@ export default function MenuClient({
           )}
         </div>
       </div>
+
+      {gateOrdering && suggested && !selectedItem && (
+        <div className="fixed inset-0 z-[95] flex items-end justify-center bg-black/40 animate-in fade-in duration-200" onClick={() => setSuggested(null)}>
+          <div role="dialog" aria-modal="true" aria-label="Goes well with" className="bg-white w-full max-w-md rounded-t-[28px] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl animate-in slide-in-from-bottom duration-300" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="flex items-center gap-1.5 text-sm font-bold text-emerald-600 truncate"><CheckCircle size={16} className="shrink-0" /> Added {suggested.forName}</p>
+                <h3 className="text-lg font-extrabold text-gray-900 mt-0.5">Goes well with</h3>
+              </div>
+              <button type="button" onClick={() => setSuggested(null)} className="p-2 -mr-2 rounded-full text-gray-400 hover:bg-gray-100" aria-label="Close"><X size={20} /></button>
+            </div>
+            <div className="mt-4 -mx-5 px-5 flex gap-3 overflow-x-auto no-scrollbar pb-1" style={{ scrollbarWidth: 'none' }}>
+              {suggested.ids.map((id) => {
+                const p = productById.get(id);
+                if (!p) return null;
+                const done = suggested.added.includes(id);
+                return (
+                  <div key={id} className="w-32 shrink-0">
+                    <button type="button" onClick={() => handleOpenItem(p, true)} className="block w-32 h-32 rounded-2xl overflow-hidden bg-gray-100" aria-label={localName(p)}>
+                      <img src={getValidImage(p.image)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                    </button>
+                    <p className="mt-1.5 text-sm font-bold text-gray-900 leading-tight line-clamp-2 min-h-[2.5em]">{localName(p)}</p>
+                    <div className="mt-1 flex items-center justify-between gap-1">
+                      <span className="text-sm font-extrabold truncate" style={{ color: themeColor }}>{hasSizes(p) ? 'from ' : ''}${unitPriceOf(p).toFixed(2)}</span>
+                      <button
+                        type="button" onClick={() => quickAdd(p)} disabled={done} aria-label={done ? `${p.name} added` : `Add ${p.name}`}
+                        className={`w-9 h-9 shrink-0 rounded-full text-white flex items-center justify-center shadow-sm active:scale-95 transition-transform ${done ? 'bg-emerald-500' : ''}`}
+                        style={done ? undefined : { backgroundColor: themeColor }}
+                      >
+                        {done ? <Check size={18} /> : <Plus size={18} />}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <button type="button" onClick={() => setSuggested(null)} className="mt-4 w-full py-3.5 rounded-2xl bg-gray-100 text-gray-800 font-bold active:scale-[0.98] transition-transform">
+              {suggested.added.length ? 'Done' : 'No, thanks'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {selectedItem && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200" onClick={() => setSelectedItem(null)}>
